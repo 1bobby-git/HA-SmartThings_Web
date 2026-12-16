@@ -2,6 +2,7 @@ import { parseColorArgumentSchema } from "../advanced/color-argument.js";
 import { normalizeLocationArmState } from "./location-arm-state.js";
 import type { SanitizedCaptureRecord } from "./capture-store.js";
 import { decodeSocketIoTextFrame } from "../inspector/socketio-decoder.js";
+import { isSectionlessTypedCard } from "../inspector/snapshot-detector.js";
 import {
   EventDeduplicator,
   extractDeviceEventIdentity
@@ -1961,7 +1962,11 @@ function snapshotRows(value: unknown): Record<string, unknown>[] | null {
 function isCompleteDeviceSnapshot(value: unknown): boolean {
   const rows = snapshotRows(value);
   if (!rows) return false;
-  return rows.every((card) => {
+  // A typed card with no basic/cloud/camera section names no device (issue #125).
+  // Skip it, but a list made only of such cards is not an authoritative snapshot.
+  const cards = rows.filter((card) => !isSectionlessTypedCard(card));
+  if (rows.length > 0 && cards.length === 0) return false;
+  return cards.every((card) => {
     const source = firstRecord(card.basic, card.cloud, card.camera);
     return Boolean(
       source && safeId(source.deviceId, "dev") && safeId(source.locationId, "loc")

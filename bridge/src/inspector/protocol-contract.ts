@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { SnapshotCategory } from "./snapshot-detector.js";
 
-export const PROTOCOL_CONTRACT_VERSION = 6;
+export const PROTOCOL_CONTRACT_VERSION = 7;
 
 export interface ProtocolIntegrityState {
   schema_version: 1;

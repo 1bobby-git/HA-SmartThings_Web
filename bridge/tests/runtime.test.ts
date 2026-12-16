@@ -25,7 +25,6 @@ import { ProtocolIntegrityStore } from "../src/state/protocol-integrity-store.js
 import { stableDeviceOrLocationAlias } from "../src/security/alias-store.js";
 import { DeviceStore } from "../src/state/device-store.js";
 import { CaptureStore } from "../src/state/capture-store.js";
-import { summarizeAckArgs } from "../src/inspector/snapshot-response-diagnostics.js";
 import type { RuntimeStatusPatch } from "../src/state/runtime-state.js";
 import { createHealthReport } from "../src/server/health.js";
 
@@ -1013,7 +1012,7 @@ describe("createBridgeRuntime", () => {
     await runtime.browserStartup;
 
     expect(log.info.mock.calls.slice(0, 14)).toEqual([
-      ["bridge_init:version:1.8.77:home_monitor_direct"],
+      ["bridge_init:version:1.8.78:home_monitor_direct"],
       ["bridge_init:data_paths"],
       ["bridge_init:data_paths:data_dir"],
       ["bridge_init:data_paths:profile_dir"],
@@ -2908,142 +2907,62 @@ describe("createBridgeRuntime", () => {
     expect(createHealthReport(runtime.status.getSnapshot()).ready).toBe(false);
   });
 
-  test.each(["event", "snapshot"])("recovers persisted exact null-card mismatch after fresh complete proof, %s last", async (last) => {
+  test("unblocks a contract 6 device-card mismatch once cards with a sectionless typed card replay (issue #125)", async () => {
     const root = createTempRoot();
-    seedNullCardRecovery(root);
+    const seeded = new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), { contractVersion: 6 });
+    seeded.observeCompleteFingerprint(PROTOCOL_CONTRACT_FINGERPRINT);
+    seeded.recordMismatch("snapshot:device_cards:response_shape");
+    expect(seeded.snapshot()).toMatchObject({ protocolContractVersion: 6, changeCount: 1, compatible: false });
+    expect(PROTOCOL_CONTRACT_VERSION).toBe(7);
+
     const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-    const runtime = await createBridgeRuntime(createDeps(root, {
-      chromium: { launchPersistentContext: vi.fn(async () => context) }
-    }));
+    const runtime = await createBridgeRuntime(
+      createDeps(root, { chromium: { launchPersistentContext: vi.fn(async () => context) } })
+    );
     runtimes.push(runtime);
     await runtime.browserStartup;
-    expect(runtime.status.getSnapshot()).toMatchObject({ state: "PROTOCOL_CHANGED", initialSnapshotComplete: false });
-    const socket = await attachRuntimeSocket(context);
-    await socket.emit("framesent", { payload: '4277["find","api/device",{}]' });
-    await socket.emit("framereceived", { payload: '4377[null,null]' });
-    expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-    if (last === "event") {
-      await emitCompleteSnapshot(socket, { directDeviceCards: true });
-      expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-      runtime.status.update({ lastPushAtMs: Date.now() - 130_000 });
-      await emitFirstDeviceEvent(socket);
-    } else {
-      await emitFirstDeviceEvent(socket);
-      expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-      runtime.status.update({ lastPushAtMs: Date.now() - 130_000 });
-      await emitCompleteSnapshot(socket, { directDeviceCards: true });
-    }
     expect(runtime.status.getSnapshot()).toMatchObject({
-      state: "CONNECTED", initialSnapshotComplete: true, parserHealthy: true,
-      pushConnected: true, protocolChangeCount: 1,
-      protocolVersion: `${PROTOCOL_CONTRACT_VERSION}:${PROTOCOL_CONTRACT_FINGERPRINT.slice(0, 16)}`
+      protocolVersion: "7:discovering", protocolChangeCount: 1, initialSnapshotComplete: false
     });
-    expect(runtime.status.getSnapshot().lastEventAtMs).toBeDefined();
-    expect(runtime.status.getSnapshot().lastSnapshotAtMs).toBeDefined();
-    expect(createHealthReport(runtime.status.getSnapshot()).ready).toBe(true);
-    expect(new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), {
-      contractVersion: PROTOCOL_CONTRACT_VERSION
-    }).snapshot()).toMatchObject({ changeCount: 1, compatible: true, lastMismatch: null });
-    if (last === "event") {
-      await runtime.stop();
-      runtimes.splice(runtimes.indexOf(runtime), 1);
-      const restartedContext = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-      const restarted = await createBridgeRuntime(createDeps(root, {
-        chromium: { launchPersistentContext: vi.fn(async () => restartedContext) }
-      }));
-      runtimes.push(restarted);
-      await restarted.browserStartup;
-      expect(restarted.status.getSnapshot()).toMatchObject({ protocolChangeCount: 1 });
-      expect(restarted.status.getSnapshot().state).not.toBe("PROTOCOL_CHANGED");
-    }
-  });
 
-  test("does not recover when the stored diagnostic is absent or not the exact null ACK", async () => {
-    for (const diagnostic of ["absent", "other"] as const) {
-      const root = createTempRoot();
-      const seeded = new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), {
-        contractVersion: PROTOCOL_CONTRACT_VERSION
-      });
-      seeded.recordMismatch("snapshot:device_cards:response_shape");
-      if (diagnostic === "other") {
-        const captures = new CaptureStore(join(root, "bridge.sqlite"));
-        captures.writeSnapshotDiagnostic("snapshot:device_cards:response_shape", PROTOCOL_CONTRACT_VERSION,
-          summarizeAckArgs([null, { data: [] }]));
-        captures.close();
-      }
-      const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-      const runtime = await createBridgeRuntime(createDeps(root, {
-        chromium: { launchPersistentContext: vi.fn(async () => context) }
-      }));
-      runtimes.push(runtime);
-      await runtime.browserStartup;
-      const socket = await attachRuntimeSocket(context);
-      await emitCompleteSnapshot(socket, { directDeviceCards: true });
-      await emitFirstDeviceEvent(socket);
-      expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-    }
-  });
-
-  test("a new malformed response keeps null-card recovery blocked after socket replacement", async () => {
-    const root = createTempRoot();
-    seedNullCardRecovery(root);
-    const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-    const runtime = await createBridgeRuntime(createDeps(root, {
-      chromium: { launchPersistentContext: vi.fn(async () => context) }
-    }));
-    runtimes.push(runtime);
-    await runtime.browserStartup;
     const socket = await attachRuntimeSocket(context);
-    await emitSceneShapeMismatch(socket, 79);
-    await socket.emit("close");
-    const nextSocket = await attachRuntimeSocket(context);
-    await emitCompleteSnapshot(nextSocket, { directDeviceCards: true });
-    await emitFirstDeviceEvent(nextSocket);
-    expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-    expect(new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), {
-      contractVersion: PROTOCOL_CONTRACT_VERSION
-    }).snapshot().changeCount).toBe(2);
-  });
-
-  test("requires a fresh device event after a runtime reset", async () => {
-    const root = createTempRoot();
-    seedNullCardRecovery(root);
-    const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-    const nextContext = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-    const runtime = await createBridgeRuntime(createDeps(root, {
-      config: { dataDir: root, host: "127.0.0.1", port: 0, heartbeatIntervalMs: 10_000,
-        browserMaxRestarts: 1, browserRetryDelayMs: 0 },
-      chromium: { launchPersistentContext: vi.fn().mockResolvedValueOnce(context).mockResolvedValueOnce(nextContext) }
-    }));
-    runtimes.push(runtime);
-    await runtime.browserStartup;
-    const first = await attachRuntimeSocket(context);
-    await emitFirstDeviceEvent(first);
-    await context.emit("close");
-    const second = await attachRuntimeSocket(nextContext);
-    await emitCompleteSnapshot(second, { directDeviceCards: true });
-    expect(runtime.status.getSnapshot().state).toBe("PROTOCOL_CHANGED");
-    await emitFirstDeviceEvent(second);
-    expect(runtime.status.getSnapshot().state).toBe("CONNECTED");
-  });
-
-  test("a new malformed device event cancels null-card recovery", async () => {
-    const root = createTempRoot();
-    seedNullCardRecovery(root);
-    const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
-    const runtime = await createBridgeRuntime(createDeps(root, {
-      chromium: { launchPersistentContext: vi.fn(async () => context) }
-    }));
-    runtimes.push(runtime);
-    await runtime.browserStartup;
-    const socket = await attachRuntimeSocket(context);
-    await socket.emit("framereceived", {
-      payload: '42["api/subscription DEVICE_EVENT",{"data":{"event_type":"DEVICE_EVENT"}}]'
-    });
-    await emitCompleteSnapshot(socket, { directDeviceCards: true });
+    await emitCompleteSnapshot(socket, { sectionlessDeviceCard: true });
     await emitFirstDeviceEvent(socket);
+
     expect(runtime.status.getSnapshot()).toMatchObject({
-      state: "PROTOCOL_CHANGED", protocolMismatchSurface: "event:device_event:identity"
+      state: "CONNECTED",
+      parserHealthy: true,
+      initialSnapshotComplete: true,
+      protocolChangeCount: 1,
+      protocolMismatchSurface: undefined,
+      protocolVersion: `7:${PROTOCOL_CONTRACT_FINGERPRINT.slice(0, 16)}`
+    });
+    expect(createHealthReport(runtime.status.getSnapshot()).ready).toBe(true);
+    expect(JSON.parse(readFileSync(join(root, "protocol-fingerprint.json"), "utf8"))).toMatchObject({
+      protocol_contract_version: 7, change_count: 1, mismatch_keys: [], last_mismatch: null
+    });
+  });
+
+  test("keeps a current-contract device-card mismatch blocked after a sectionless-card replay", async () => {
+    const root = createTempRoot();
+    new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), {
+      contractVersion: PROTOCOL_CONTRACT_VERSION
+    }).recordMismatch("snapshot:device_cards:response_shape");
+
+    const context = new FakeContext([new FakePage("https://my.smartthings.com/location/loc-synthetic-001")]);
+    const runtime = await createBridgeRuntime(
+      createDeps(root, { chromium: { launchPersistentContext: vi.fn(async () => context) } })
+    );
+    runtimes.push(runtime);
+    await runtime.browserStartup;
+    const socket = await attachRuntimeSocket(context);
+    await emitCompleteSnapshot(socket, { sectionlessDeviceCard: true });
+    await emitFirstDeviceEvent(socket);
+
+    expect(runtime.status.getSnapshot()).toMatchObject({
+      state: "PROTOCOL_CHANGED",
+      protocolChangeCount: 1,
+      protocolMismatchSurface: "snapshot:device_cards:response_shape"
     });
   });
 
@@ -3520,7 +3439,7 @@ function buildDeviceEventFrame(options: {
 
 async function emitCompleteSnapshot(
   socket: FakeEmitter,
-  options: { directDeviceCards?: boolean } = {}
+  options: { directDeviceCards?: boolean; sectionlessDeviceCard?: boolean } = {}
 ): Promise<void> {
   const snapshotFixture = JSON.parse(
     readFileSync("protocol/fixtures/2026-08-20-snapshot-ack-correlations.sanitized.json", "utf8")
@@ -3537,6 +3456,11 @@ async function emitCompleteSnapshot(
     }>;
   };
 
+  // Issue #125: SmartThings may add a typed card with no device section beside real cards.
+  const wrapDeviceCards = (cards: unknown[]): unknown => options.sectionlessDeviceCard
+    ? { data: [...cards, { type: "synthetic-placeholder" }], etag: null, version: null }
+    : cards;
+
   for (const correlation of snapshotFixture.correlations) {
     const ackId = Number(correlation.ack_id.split("_")[1]);
     await socket.emit("framesent", {
@@ -3548,27 +3472,17 @@ async function emitCompleteSnapshot(
     });
     await socket.emit("framereceived", {
       payload: `43${ackId}${JSON.stringify([null,
-        options.directDeviceCards && correlation.response_category === "device_cards"
-          ? Array.from({ length: correlation.response_count }, (_, index) =>
+        (options.directDeviceCards || options.sectionlessDeviceCard) &&
+        correlation.response_category === "device_cards"
+          ? wrapDeviceCards(Array.from({ length: correlation.response_count }, (_, index) =>
               index === 0
                 ? { basic: { deviceId: "dev_synthetic001", locationId: "loc_synthetic001",
                     deviceName: "Synthetic direct card" }, cloud: null, camera: null, type: null }
-                : Object.fromEntries(correlation.response_item_keys.map((key) => [key, null])))
+                : Object.fromEntries(correlation.response_item_keys.map((key) => [key, null]))))
           : buildRuntimeSnapshotResponse(correlation)
       ])}`
     });
   }
-}
-
-function seedNullCardRecovery(root: string): void {
-  const seeded = new ProtocolIntegrityStore(join(root, "protocol-fingerprint.json"), {
-    contractVersion: PROTOCOL_CONTRACT_VERSION
-  });
-  seeded.recordMismatch("snapshot:device_cards:response_shape");
-  const captures = new CaptureStore(join(root, "bridge.sqlite"));
-  captures.writeSnapshotDiagnostic("snapshot:device_cards:response_shape", PROTOCOL_CONTRACT_VERSION,
-    summarizeAckArgs([null, null]));
-  captures.close();
 }
 
 async function emitFirstDeviceEvent(socket: FakeEmitter): Promise<void> {

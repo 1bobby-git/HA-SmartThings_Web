@@ -1417,6 +1417,68 @@ describe("DeviceStore", () => {
     }
   });
 
+  test("a sectionless typed card does not stop a consumer snapshot from applying or pruning (issue #125)", () => {
+    const root = mkdtempSync(join(tmpdir(), "stw-device-store-sectionless-card-"));
+    try {
+      const sqlitePath = join(root, "bridge.sqlite");
+      const first = new DeviceStore({ sqlitePath });
+      observeDeviceSnapshot(first, {
+        deviceId: "dev_cached", locationId: "loc_001", deviceName: "Cached switch",
+        deviceTypeData: { type: "switch" }
+      });
+      first.close();
+
+      const second = new DeviceStore({ sqlitePath });
+      second.observe(sentFrame('425["find","api/device",{}]'));
+      second.observe(receivedFrame(`435${JSON.stringify([null, { etag: "e", version: 1, data: [
+        { type: "device", basic: { deviceId: "dev_new", locationId: "loc_001", deviceName: "New switch",
+          deviceTypeData: { type: "switch" } } },
+        { type: "synthetic-placeholder" }
+      ] }])}`));
+      second.observeAdvancedDeviceSnapshot({ items: [{
+        deviceId: "dev_new", locationId: "loc_001", label: "New switch", deviceTypeName: "switch"
+      }] }, { authoritativeWholeSnapshot: true });
+
+      expect(second.snapshot().devices.map((device) => device.id)).toEqual(["dev_new"]);
+      second.close();
+    } finally {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch {
+        // Windows may release node:sqlite file handles after the assertion completes.
+      }
+    }
+  });
+
+  test("a device snapshot made only of sectionless typed cards cannot prune restored devices", () => {
+    const root = mkdtempSync(join(tmpdir(), "stw-device-store-only-sectionless-"));
+    try {
+      const sqlitePath = join(root, "bridge.sqlite");
+      const first = new DeviceStore({ sqlitePath });
+      observeDeviceSnapshot(first, {
+        deviceId: "dev_cached", locationId: "loc_001", deviceName: "Cached switch",
+        deviceTypeData: { type: "switch" }
+      });
+      first.close();
+
+      const second = new DeviceStore({ sqlitePath });
+      second.observe(sentFrame('426["find","api/device",{}]'));
+      second.observe(receivedFrame(`436${JSON.stringify([null, { data: [{ type: "synthetic-placeholder" }] }])}`));
+      second.observeAdvancedDeviceSnapshot({ items: [{
+        deviceId: "dev_new", locationId: "loc_001", label: "New switch", deviceTypeName: "switch"
+      }] }, { authoritativeWholeSnapshot: true });
+
+      expect(second.snapshot().devices.map((device) => device.id)).toEqual(["dev_cached", "dev_new"]);
+      second.close();
+    } finally {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch {
+        // Windows may release node:sqlite file handles after the assertion completes.
+      }
+    }
+  });
+
   test("keeps restored devices when only non-device snapshots arrive", () => {
     const root = mkdtempSync(join(tmpdir(), "stw-device-store-partial-session-"));
     try {

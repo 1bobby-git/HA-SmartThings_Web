@@ -428,6 +428,41 @@ describe("SnapshotDetector", () => {
     )).toEqual({ kind: "protocol_changed", surface: "snapshot:device_cards:response_shape" });
   });
 
+  test("skips a typed card with no device section beside identifiable cards (issue #125)", () => {
+    const cards = [
+      { type: "device", cloud: { deviceId: "device-1", locationId: "location-1" } },
+      { type: "device", basic: { deviceId: "device-2", locationId: "location-1" } },
+      { type: "synthetic-placeholder" }
+    ];
+    for (const response of [[null, { data: cards, etag: "e", version: 1 }], [null, cards]]) {
+      const detector = new SnapshotDetector();
+      detector.observeSentFrame('421["find","api/device",{}]');
+
+      expect(detector.observeReceivedFrame(`431${JSON.stringify(response)}`))
+        .toEqual({ kind: "snapshot", requestEvent: "find", category: "device_cards", count: 2 });
+      expect(detector.snapshot().categories).toEqual({ device_cards: 2 });
+    }
+  });
+
+  test("rejects device-card lists made only of sectionless cards or with an untyped unknown card", () => {
+    const responses = [
+      [null, { data: [{ type: "synthetic-placeholder" }, { type: "synthetic-placeholder" }] }],
+      [null, [{ type: "synthetic-placeholder" }]],
+      [null, { data: { type: "synthetic-placeholder" } }],
+      [null, { data: [
+        { type: "device", basic: { deviceId: "device-1", locationId: "location-1" } },
+        { unexpected: "synthetic-unknown-card" }
+      ] }]
+    ];
+    for (const response of responses) {
+      const detector = new SnapshotDetector();
+      detector.observeSentFrame('421["find","api/device",{}]');
+
+      expect(detector.observeReceivedFrame(`431${JSON.stringify(response)}`))
+        .toEqual({ kind: "protocol_changed", surface: "snapshot:device_cards:response_shape" });
+    }
+  });
+
   test("rejects device cards when the request was for another category", () => {
     const detector = new SnapshotDetector();
     detector.observeSentFrame('421["find","api/room",{}]');

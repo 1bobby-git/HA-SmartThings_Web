@@ -181,10 +181,27 @@ function classifySnapshotResponse(
   if (items.some((value) => value === undefined)) {
     return null;
   }
-  const classified = (items as Record<string, unknown>[]).every(isDeviceCardRecord)
-    ? { category: "device_cards" as const, count: items.length }
-    : null;
-  return acceptHint(classified, categoryHint);
+  return acceptHint(classifyDeviceCards(items as Record<string, unknown>[]), categoryHint);
+}
+
+/**
+ * A `find api/device` list may carry a typed card that has none of the
+ * basic/cloud/camera sections and so names no device (issue #125: 1 of 258).
+ * The device store already skips such a card. Accept it only beside at least
+ * one identifiable device card, and count only the identifiable cards.
+ */
+function classifyDeviceCards(
+  records: Record<string, unknown>[]
+): { category: "device_cards"; count: number } | null {
+  let count = 0;
+  for (const record of records) {
+    if (isDeviceCardRecord(record)) {
+      count++;
+    } else if (!isSectionlessTypedCard(record)) {
+      return null;
+    }
+  }
+  return count > 0 ? { category: "device_cards", count } : null;
 }
 
 function inferSnapshotCategoryHint(
@@ -213,8 +230,9 @@ function classifyHomogeneousRecords(
   records: Record<string, unknown>[],
   categoryHint: SnapshotCategory
 ): { category: SnapshotCategory; count: number } | null {
-  if (categoryHint === "device_cards" && records.every(isDeviceCardRecord)) {
-    return { category: "device_cards", count: records.length };
+  if (categoryHint === "device_cards") {
+    const cards = classifyDeviceCards(records);
+    if (cards) return cards;
   }
   const predicates: ReadonlyArray<
     readonly [SnapshotCategory, (record: Record<string, unknown>) => boolean]
@@ -258,6 +276,11 @@ function isDeviceCardRecord(record: Record<string, unknown>): boolean {
   return source !== undefined &&
     typeof source["deviceId"] === "string" && source["deviceId"].length > 0 &&
     typeof source["locationId"] === "string" && source["locationId"].length > 0;
+}
+
+export function isSectionlessTypedCard(record: Record<string, unknown>): boolean {
+  return hasOwn(record, "type") &&
+    !hasOwn(record, "basic") && !hasOwn(record, "cloud") && !hasOwn(record, "camera");
 }
 
 function hasAll(record: Record<string, unknown>, keys: readonly string[]): boolean {
