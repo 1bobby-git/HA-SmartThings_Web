@@ -1,0 +1,135 @@
+{
+  "note": "Air-conditioner status shapes for the climate contract. ir_air_conditioner: an IR remote air conditioner (IR_OCF, presentation SmartThings-smartthings-IR_Remote_Air_Conditioner) read read-only from the SmartThings Advanced web on 2026-12-17; device, location and owner identifiers removed. samsung_cac and samsung_rac: the airConditionerMode, airConditionerFanMode, thermostatCoolingSetpoint, switch, temperatureMeasurement and custom.thermostatSetpointControl statuses of the public Home Assistant core SmartThings test fixtures da_ac_cac_01001 (DA-AC-CAC-01001) and da_ac_rac_000001 (DA-AC-RAC-000001). Command arguments are the standard capability definitions (version 1) after the Bridge drops title annotations.",
+  "commands": {
+    "airConditionerMode": [
+      {"command": "setAirConditionerMode", "arguments": [{"name": "mode", "schema": {"type": "string", "maxLength": 255}}]}
+    ],
+    "airConditionerFanMode": [
+      {"command": "setFanMode", "arguments": [{"name": "fanMode", "schema": {"type": "string", "maxLength": 255}}]}
+    ],
+    "thermostatCoolingSetpoint": [
+      {"command": "setCoolingSetpoint", "arguments": [{"name": "setpoint", "schema": {"type": "number", "minimum": -460, "maximum": 10000}}]}
+    ],
+    "switch": [
+      {"command": "on", "arguments": []},
+      {"command": "off", "arguments": []}
+    ]
+  },
+  "devices": {
+    "ir_air_conditioner": {
+      "device_type": "IR_OCF",
+      "components": {
+        "main": {
+          "airConditionerMode": {
+            "airConditionerMode": {"value": "auto"},
+            "supportedAcModes": {"value": ["auto", "cool", "dry", "fanOnly", "heat"]},
+            "availableAcModes": {"value": null}
+          },
+          "airConditionerFanMode": {
+            "fanMode": {"value": "low"},
+            "supportedAcFanModes": {"value": ["low", "medium", "high"]},
+            "availableAcFanModes": {"value": null}
+          },
+          "thermostatCoolingSetpoint": {
+            "coolingSetpoint": {"value": 26, "unit": "C"},
+            "coolingSetpointRange": {"value": null}
+          },
+          "switch": {
+            "switch": {"value": "off"}
+          }
+        }
+      }
+    },
+    "samsung_cac": {
+      "device_type": "OCF",
+      "components": {
+        "light": {
+          "switch": {"switch": {"value": "on"}}
+        },
+        "main": {
+          "airConditionerMode": {
+            "availableAcModes": {"value": []},
+            "supportedAcModes": {"value": ["aIComfort", "auto", "cool", "dry", "fan", "heat"]},
+            "airConditionerMode": {"value": "cool"}
+          },
+          "airConditionerFanMode": {
+            "fanMode": {"value": "high"},
+            "supportedAcFanModes": {"value": ["auto", "low", "medium", "high"]},
+            "availableAcFanModes": {"value": []}
+          },
+          "thermostatCoolingSetpoint": {
+            "coolingSetpointRange": {"value": {"minimum": 18, "maximum": 30, "step": 0.5}, "unit": "C"},
+            "coolingSetpoint": {"value": 20, "unit": "C"}
+          },
+          "switch": {"switch": {"value": "off"}},
+          "temperatureMeasurement": {
+            "temperatureRange": {"value": null},
+            "temperature": {"value": 28, "unit": "C"}
+          },
+          "custom.thermostatSetpointControl": {
+            "minimumSetpoint": {"value": 18, "unit": "C"},
+            "maximumSetpoint": {"value": 30, "unit": "C"}
+          }
+        },
+        "edgelight": {
+          "switch": {"switch": {"value": null}}
+        }
+      }
+    },
+    "samsung_rac": {
+      "device_type": "OCF",
+      "components": {
+        "1": {
+          "airConditionerMode": {
+            "availableAcModes": {"value": null},
+            "supportedAcModes": {"value": null},
+            "airConditionerMode": {"value": null}
+          },
+          "airConditionerFanMode": {
+            "fanMode": {"value": null},
+            "supportedAcFanModes": {"value": ["auto", "low", "medium", "high", "turbo"]},
+            "availableAcFanModes": {"value": null}
+          },
+          "thermostatCoolingSetpoint": {
+            "coolingSetpointRange": {"value": null},
+            "coolingSetpoint": {"value": null}
+          },
+          "switch": {"switch": {"value": null}},
+          "temperatureMeasurement": {
+            "temperatureRange": {"value": null},
+            "temperature": {"value": null}
+          },
+          "custom.thermostatSetpointControl": {
+            "minimumSetpoint": {"value": null},
+            "maximumSetpoint": {"value": null}
+          }
+        },
+        "main": {
+          "airConditionerMode": {
+            "availableAcModes": {"value": null},
+            "supportedAcModes": {"value": ["cool", "dry", "wind", "auto", "heat"]},
+            "airConditionerMode": {"value": "heat"}
+          },
+          "airConditionerFanMode": {
+            "fanMode": {"value": "low"},
+            "supportedAcFanModes": {"value": ["auto", "low", "medium", "high", "turbo"]},
+            "availableAcFanModes": {"value": null}
+          },
+          "thermostatCoolingSetpoint": {
+            "coolingSetpointRange": {"value": null},
+            "coolingSetpoint": {"value": 25, "unit": "C"}
+          },
+          "switch": {"switch": {"value": "off"}},
+          "temperatureMeasurement": {
+            "temperatureRange": {"value": null},
+            "temperature": {"value": 25, "unit": "C"}
+          },
+          "custom.thermostatSetpointControl": {
+            "minimumSetpoint": {"value": 16, "unit": "C"},
+            "maximumSetpoint": {"value": 30, "unit": "C"}
+          }
+        }
+      }
+    }
+  }
+}

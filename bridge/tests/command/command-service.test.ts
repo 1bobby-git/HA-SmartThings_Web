@@ -4780,3 +4780,85 @@ describe("connected vehicle commands", () => {
     store.close();
   });
 });
+
+describe("air conditioner catalog commands", () => {
+  // Status shape of an IR air conditioner (IR_OCF) read from the Advanced web:
+  // airConditionerMode / airConditionerFanMode / thermostatCoolingSetpoint on main.
+  const acTimestamp = "2026-12-17T07:00:00.000Z";
+  const acBody = () => ({ items: [{
+    deviceId: "dev_001", locationId: "loc_001", label: "Living room AC", type: "IR_OCF",
+    status: { components: { main: {
+      identifier_ac_mode: {
+        airConditionerMode: { value: "auto", timestamp: acTimestamp },
+        supportedAcModes: { value: ["auto", "cool", "dry", "fanOnly", "heat"], timestamp: acTimestamp }
+      },
+      identifier_ac_fan: {
+        fanMode: { value: "low", timestamp: acTimestamp },
+        supportedAcFanModes: { value: ["low", "medium", "high"], timestamp: acTimestamp }
+      },
+      identifier_ac_cooling: {
+        coolingSetpoint: { value: 26, unit: "C", timestamp: acTimestamp }
+      }
+    } } }
+  }] });
+  const stringArgument = (name: string) => [{ name, required: true, sensitive: false,
+    schema: { type: "string" as const, maxLength: 255 } }];
+  const acCatalog = () => [
+    advancedCommand("identifier_ac_mode", "setAirConditionerMode", { arguments: stringArgument("mode") }),
+    advancedCommand("identifier_ac_fan", "setFanMode", { arguments: stringArgument("fanMode") }),
+    advancedCommand("identifier_ac_cooling", "setCoolingSetpoint", { arguments: [{ name: "setpoint",
+      required: true, sensitive: false, schema: { type: "number" as const, minimum: -460, maximum: 10000 } }] })
+  ];
+
+  test.each([
+    ["identifier_ac_mode", "airConditionerMode", "setAirConditionerMode", "fanOnly"],
+    ["identifier_ac_mode", "airConditionerMode", "setAirConditionerMode", "cool"],
+    ["identifier_ac_fan", "fanMode", "setFanMode", "high"],
+    ["identifier_ac_cooling", "coolingSetpoint", "setCoolingSetpoint", 24]
+  ] as Array<[string, string, string, string | number]>)(
+    "confirms %s %s through the exact Advanced descriptor",
+    async (capability, attribute, command, value) => {
+      const store = readyDeviceStore();
+      try {
+        store.observeAdvancedDeviceSnapshot(acBody());
+        observeAdvancedCatalog(store, acCatalog());
+        const executeDeviceAction = vi.fn(async () => {
+          store.observe(received(deviceEventFrame(value, "2026-12-17T07:01:00.000Z",
+            attribute, "dev_001", capability)));
+          return { state: "ACCEPTED" as const, transport: "advanced" as const, acceptedAtMs: Date.now() };
+        });
+        const service = new SafeCommandService({ devices: store, status: connectedStatus(),
+          executor: { executeDeviceAction }, timeoutMs: 200, resync: vi.fn(async () => undefined) });
+        const result = await service.execute({ targetType: "device", targetId: "dev_001",
+          component: "main", capability, attribute, command, arguments: [value],
+          clientRequestId: `request_ac_${command}`, requireAdvanced: true, confirm: true });
+        expect(result.status).toBe("confirmed");
+        expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          deviceId: "dev_001", component: "main", capability, command, arguments: [value],
+          requireAdvanced: true
+        }));
+      } finally {
+        store.close();
+      }
+    }
+  );
+
+  test("treats a mode already in place as confirmed without dispatch", async () => {
+    const store = readyDeviceStore();
+    try {
+      store.observeAdvancedDeviceSnapshot(acBody());
+      observeAdvancedCatalog(store, acCatalog());
+      const executeDeviceAction = vi.fn(async () => undefined);
+      const service = new SafeCommandService({ devices: store, status: connectedStatus(),
+        executor: { executeDeviceAction }, timeoutMs: 50, resync: vi.fn(async () => undefined) });
+      const result = await service.execute({ targetType: "device", targetId: "dev_001",
+        component: "main", capability: "identifier_ac_mode", attribute: "airConditionerMode",
+        command: "setAirConditionerMode", arguments: ["auto"], clientRequestId: "request_ac_same",
+        requireAdvanced: true, confirm: true });
+      expect(result.status).toBe("already_confirmed");
+      expect(executeDeviceAction).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
+  });
+});

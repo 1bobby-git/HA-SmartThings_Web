@@ -1779,6 +1779,170 @@ def climate_controls(device: BridgeDevice) -> list[BridgeControl]:
     ]
 
 
+@dataclass(frozen=True)
+class AirConditionerBinding:
+    """Exact Advanced command bindings for one SmartThings air conditioner.
+
+    Samsung and IR air conditioners report ``airConditionerMode`` and accept
+    ``setAirConditionerMode`` instead of the thermostat capability. The detail
+    page is not inspected once the Advanced power toggle exists, so modes,
+    setpoint and fan speed are bound to catalog descriptors on the same
+    component (and capability) as the pushed state they confirm against.
+    """
+
+    mode_state: BridgeState
+    mode_command: BridgeCommandDescriptor
+    power_state: BridgeState | None = None
+    power_control: BridgeControl | None = None
+    setpoint_state: BridgeState | None = None
+    setpoint_command: BridgeCommandDescriptor | None = None
+    fan_state: BridgeState | None = None
+    fan_command: BridgeCommandDescriptor | None = None
+
+
+def air_conditioner_binding(device: BridgeDevice | None) -> AirConditionerBinding | None:
+    """Return the air-conditioner bindings, or None unless every piece is exact."""
+    if device is None or any(
+        state.attribute == "thermostatMode" for state in device.states.values()
+    ):
+        return None
+    mode_state = _air_conditioner_state(device, "airConditionerMode", None)
+    if mode_state is None:
+        return None
+    mode_command = _air_conditioner_command(
+        device, mode_state, "setAirConditionerMode", {"string"}
+    )
+    if mode_command is None:
+        return None
+    component = mode_state.component
+    power_state = _air_conditioner_state(device, "switch", component)
+    power_control = (
+        toggle_control_for_state(device, power_state) if power_state is not None else None
+    )
+    if power_control is None or not safe_observed_control(power_control):
+        power_state = power_control = None
+    setpoint_state = _air_conditioner_state(device, "coolingSetpoint", component)
+    setpoint_command = (
+        _air_conditioner_command(
+            device, setpoint_state, "setCoolingSetpoint", {"integer", "number"}
+        )
+        if setpoint_state is not None
+        else None
+    )
+    if setpoint_command is None:
+        setpoint_state = None
+    fan_state = _air_conditioner_state(device, "fanMode", component)
+    fan_command = (
+        _air_conditioner_command(device, fan_state, "setFanMode", {"string"})
+        if fan_state is not None
+        else None
+    )
+    if fan_command is None:
+        fan_state = None
+    return AirConditionerBinding(
+        mode_state=mode_state,
+        mode_command=mode_command,
+        power_state=power_state,
+        power_control=power_control,
+        setpoint_state=setpoint_state,
+        setpoint_command=setpoint_command,
+        fan_state=fan_state,
+        fan_command=fan_command,
+    )
+
+
+def air_conditioner_sibling(
+    device: BridgeDevice | None, state: BridgeState, attribute: str
+) -> BridgeState | None:
+    """Return the one sibling attribute of the same component and capability."""
+    if device is None:
+        return None
+    matches = [
+        sibling
+        for sibling in device.states.values()
+        if sibling.component == state.component
+        and sibling.capability == state.capability
+        and sibling.attribute == attribute
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def air_conditioner_component_state(
+    device: BridgeDevice | None, component: str, attribute: str
+) -> BridgeState | None:
+    """Return the one state for an attribute on exactly this component."""
+    if device is None:
+        return None
+    matches = [
+        state
+        for state in device.states.values()
+        if state.component == component and state.attribute == attribute
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _air_conditioner_state(
+    device: BridgeDevice, attribute: str, component: str | None
+) -> BridgeState | None:
+    states = [state for state in device.states.values() if state.attribute == attribute]
+    if component is not None:
+        states = [state for state in states if state.component == component]
+        return states[0] if len(states) == 1 else None
+    # Multi-component units (for example Samsung RAC component "1") repeat the
+    # attribute with null values. The main component is the controllable unit.
+    main = [
+        state
+        for state in states
+        if (state.component_role or state.component).strip().lower() == "main"
+    ]
+    if main:
+        return main[0] if len(main) == 1 else None
+    return states[0] if len(states) == 1 else None
+
+
+def _air_conditioner_command(
+    device: BridgeDevice,
+    state: BridgeState,
+    command_name: str,
+    argument_types: set[str],
+) -> BridgeCommandDescriptor | None:
+    matches = [
+        command
+        for command in device.commands
+        if (command.component, command.capability, command.command)
+        == (state.component, state.capability, command_name)
+    ]
+    if len(matches) != 1:
+        return None
+    command = matches[0]
+    if (
+        command.transport != "advanced"
+        or command.confirmation != "state"
+        or len(command.arguments) != 1
+        or not command.arguments[0].required
+        or command.arguments[0].sensitive
+        or command.arguments[0].schema.get("type") not in argument_types
+    ):
+        return None
+    if any(
+        omission.component == state.component
+        and omission.capability == state.capability
+        and omission.command in (None, command_name)
+        for omission in device.command_omissions
+    ):
+        return None
+    safety_control = BridgeControl(
+        "catalog_air_conditioner",
+        "enumerated" if "string" in argument_types else "slider",
+        command.label,
+        component=command.component,
+        capability=command.capability,
+        attribute=state.attribute,
+        commands=(command.command,),
+    )
+    return command if safe_observed_control(safety_control) else None
+
+
 def select_controls(device: BridgeDevice) -> list[BridgeControl]:
     """Return observed enumerated controls with explicit options."""
     return [
