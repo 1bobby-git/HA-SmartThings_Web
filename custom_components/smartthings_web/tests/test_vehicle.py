@@ -31,6 +31,8 @@ from smartthings_web.vehicle import (  # noqa: E402
     vehicle_binary_for_state,
     vehicle_binary_is_on,
     vehicle_command,
+    vehicle_door_is_locked,
+    vehicle_door_lock_for_state,
     vehicle_hvac_commands,
     vehicle_state_hidden_from_sensor,
     vehicle_toggle_for_state,
@@ -110,12 +112,40 @@ class VehicleFixtureCoverageTest(unittest.TestCase):
             self.assertIn(item.on_value, published, attribute)
             self.assertTrue(item.known_values <= published, attribute)
 
-    def test_door_lock_and_unlock_have_no_entity_path(self) -> None:
+    def test_door_lock_and_unlock_make_a_lock_not_a_switch(self) -> None:
         car = device(descriptor("vehicledoorstate", "lock"), descriptor("vehicledoorstate", "unlock"),
                      states=(state("vehicledoorstate", "lockState", "locked"),))
         lock_state = car.states[("identifier_main", "identifier_cap", "lockState")]
+        self.assertTrue(vehicle_door_lock_for_state(car, lock_state))
         self.assertIsNone(vehicle_toggle_for_state(car, lock_state))
         self.assertEqual(vehicle_binary_for_state(lock_state).device_class, "lock")
+
+    def test_door_lock_needs_both_no_argument_receipt_commands(self) -> None:
+        lock_state = state("vehicledoorstate", "lockState", "locked")
+        arg = BridgeCommandArgument("code", True, False, {"type": "string"})
+        for commands in (
+            (descriptor("vehicledoorstate", "lock"),),
+            (descriptor("vehicledoorstate", "lock"), descriptor("vehicledoorstate", "unlock", arguments=(arg,))),
+            (descriptor("vehicledoorstate", "lock"), descriptor("vehicledoorstate", "unlock", confirmation="state")),
+            (descriptor("vehicledoorstate", "lock"), descriptor("vehicledoorstate", "unlock", capability="identifier_other")),
+            (descriptor("lock", "lock"), descriptor("lock", "unlock")),
+        ):
+            car = device(*commands, states=(lock_state,))
+            self.assertFalse(vehicle_door_lock_for_state(car, car.states[lock_state.key]), commands)
+
+    def test_only_the_lock_state_carries_the_door_lock(self) -> None:
+        car = device(descriptor("vehicledoorstate", "lock"), descriptor("vehicledoorstate", "unlock"),
+                     states=(state("vehicledoorstate", "doors", "closed"),))
+        doors = next(iter(car.states.values()))
+        self.assertFalse(vehicle_door_lock_for_state(car, doors))
+
+    def test_door_lock_state_reads_only_known_values(self) -> None:
+        self.assertIs(vehicle_door_is_locked("locked"), True)
+        self.assertIs(vehicle_door_is_locked("unlocked"), False)
+        for value in ("unknown", None, "", "LOCKED"):
+            self.assertIsNone(vehicle_door_is_locked(value), value)
+        published = set(DEFINITIONS["vehicleDoorState"]["attributes"]["lockState"]["schema"]["properties"]["value"]["enum"])
+        self.assertTrue({"locked", "unlocked"} <= published)
 
 
 class VehicleStatesTest(unittest.TestCase):

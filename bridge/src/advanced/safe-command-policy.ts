@@ -22,7 +22,12 @@ export function safeAdvancedCommandReason(
     return "sensitive_argument";
   }
 
-  const normalized = normalizeDescriptor(descriptor);
+  // The one lock exception: a connected car's own door lock/unlock, matched only
+  // on the bridge-derived capability role and the catalog's own descriptor shape.
+  // Its component and capability names still run through every pattern below.
+  const normalized = isVehicleDoorLockCommand(descriptor)
+    ? normalizeTerms([descriptor.component, descriptor.componentRole, descriptor.capability])
+    : normalizeDescriptor(descriptor);
   const capabilityRole = [descriptor.componentRole, descriptor.capabilityRole, descriptor.capability]
     .filter((value): value is string => typeof value === "string")
     .map(normalizeTerm)
@@ -43,6 +48,20 @@ export function safeAdvancedCommandReason(
   return undefined;
 }
 
+const VEHICLE_DOOR_LOCK_COMMANDS: ReadonlySet<string> = new Set(["lock", "unlock"]);
+
+function isVehicleDoorLockCommand(descriptor: AdvancedCommandDescriptor): boolean {
+  return (
+    descriptor.capabilityRole === "vehicledoorstate" &&
+    VEHICLE_DOOR_LOCK_COMMANDS.has(descriptor.command) &&
+    descriptor.arguments.length === 0 &&
+    descriptor.transport === "advanced" &&
+    descriptor.confirmation === "accepted_receipt" &&
+    descriptor.labelSource === "capability" &&
+    descriptor.label === descriptor.command
+  );
+}
+
 function normalizeDescriptor(descriptor: AdvancedCommandDescriptor): string {
   const values = [
     descriptor.component,
@@ -53,6 +72,10 @@ function normalizeDescriptor(descriptor: AdvancedCommandDescriptor): string {
     descriptor.label,
     ...descriptor.arguments.map((argument) => argument.name)
   ];
+  return normalizeTerms(values);
+}
+
+function normalizeTerms(values: readonly unknown[]): string {
   return values
     .filter((value): value is string => typeof value === "string")
     .map(normalizeTerm)

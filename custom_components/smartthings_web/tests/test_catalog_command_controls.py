@@ -210,6 +210,10 @@ def isolated_suite() -> None:
                 listener()
             self.assertEqual(len(added), 5)
             self.assertEqual(len({item._attr_unique_id for item in added}), 5)
+        def test_vehicle_door_lock_is_never_a_generic_button(self):
+            self.device.commands = tuple(replace(descriptor(command, "identifier_c4a91e"), capability_role="vehicledoorstate")
+                                         for command in ("lock", "unlock"))
+            self.assertFalse(catalog_commands(self.device, "button") + catalog_commands(self.device, "select"))
         def test_native_commands_remain_owned_by_existing_platforms(self):
             self.device.commands = (descriptor("setVolume", "identifier_volume", {"type": "integer", "minimum": 0, "maximum": 100}),)
             self.assertFalse(catalog_commands(self.device, "number"))

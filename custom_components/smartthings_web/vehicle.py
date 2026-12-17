@@ -2,8 +2,8 @@
 
 Built from the capability definitions and presentations that the Advanced web
 publishes; no connected vehicle was available, so live receipts, units and
-manufacturer support are not verified. Door lock/unlock is never offered: the
-Bridge omits those commands as dangerous before they reach Home Assistant.
+manufacturer support are not verified. Door lock/unlock is offered only for the
+vehicleDoorState capability; every other lock stays blocked by the Bridge.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ VEHICLE_STATE_ROLES = frozenset({
 # Receipt-only commands: the car answers after it acts, so allow the Bridge's maximum POST bound.
 VEHICLE_COMMAND_TIMEOUT = 60
 HVAC_ROLE = "vehiclehvacremoteswitch"
+DOOR_LOCK_ROLE = "vehicledoorstate"
+DOOR_LOCK_ATTRIBUTE = "lockState"
 HVAC_DEFAULT_ARGUMENT: dict[str, Any] = {
     "ignitionDuration": 10,
     "temperature": {"value": 22, "unit": "C"},
@@ -213,6 +215,25 @@ def vehicle_toggle_is_on(toggle: VehicleToggle, value: Any) -> bool | None:
     if text in toggle.on_values:
         return True
     if text in toggle.off_values:
+        return False
+    return None
+
+
+def vehicle_door_lock_for_state(device: BridgeDevice, state: BridgeState) -> bool:
+    """True when this lockState has both published no-argument lock and unlock commands."""
+    if vehicle_state_key(state) != (DOOR_LOCK_ROLE, DOOR_LOCK_ATTRIBUTE):
+        return False
+    lock = vehicle_command(device, DOOR_LOCK_ROLE, "lock", state.component, state.capability)
+    unlock = vehicle_command(device, DOOR_LOCK_ROLE, "unlock", state.component, state.capability)
+    return lock is not None and unlock is not None and not lock.arguments and not unlock.arguments
+
+
+def vehicle_door_is_locked(value: Any) -> bool | None:
+    """Only the car's own reported lockState decides; anything else is unknown."""
+    text = str(value) if value is not None else ""
+    if text == "locked":
+        return True
+    if text == "unlocked":
         return False
     return None
 

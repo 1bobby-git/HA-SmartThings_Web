@@ -117,6 +117,7 @@ _ENTITY_PLATFORM_DOMAINS = {
     "fan",
     "image",
     "light",
+    "lock",
     "media_player",
     "number",
     "select",

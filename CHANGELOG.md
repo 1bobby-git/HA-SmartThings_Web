@@ -1,3 +1,12 @@
+## 1.8.82
+
+- 통합: 차 문 잠금·잠금 해제를 지원합니다. SmartThings 차량 기능 `vehicleDoorState`에 `lock`과 `unlock` 명령이 둘 다 있고 인수가 없는 차량에만 `도어 잠금` 잠금(lock) 엔티티를 만듭니다. 잠김/풀림은 차량이 보고한 `lockState`(`locked`/`unlocked`)로만 표시하고, 그 밖의 값은 알 수 없음으로 둡니다. 기존 `차량 잠금` 이진 센서는 그대로 있습니다.
+- Bridge: 안전 정책에서 차량 문 잠금·잠금 해제만 예외로 허용합니다. Bridge가 판단한 기능 역할이 `vehicleDoorState`이고, 인수가 없으며, SmartThings 기능 정의에서 온 명령일 때만 통과합니다. 도어락·현관문·차고 문·밸브 등 다른 잠금·문 명령과 비밀번호 같은 민감한 인수가 있는 명령은 지금처럼 막습니다.
+- Bridge: 차 문 명령도 다른 차량 명령과 같이 SmartThings가 명령을 받았다는 응답으로 성공을 판단하고, 시간 제한은 60초입니다.
+- 주의: 이제 PIN이나 추가 확인 없이 Home Assistant 자동화, 음성 비서, 대시보드, `smartthings_web.execute_command` 서비스에서 차 문을 열 수 있습니다. 음성 비서에 노출하거나 자동화에 넣을 때 주의해 주세요.
+- 실제 차량으로는 확인하지 못했습니다. 명령 응답 시간과 잠금 상태가 바뀌어 보고되기까지의 시간은 차량마다 다를 수 있습니다.
+- 이 변경은 Bridge 앱과 HACS 통합 업데이트가 필요합니다. 두 버전은 1.8.82이며, 둘 다 업데이트해야 차 문 잠금·해제가 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.81
 
 - 통합: SmartThings에 연결된 차량(커넥티드 카)을 지원합니다. SmartThings 웹이 쓰는 차량 기능 정의(`vehicleEngine`, `vehicleBattery`, `vehicleHvacRemoteSwitch`, `vehicleDoorState`, `vehicleFuelLevel`, `vehicleOdometer`, `vehicleRange`, `vehicleHvac`, `vehicleWarning` 등 13종)와 화면 구성을 읽기 전용으로 확인해 만들었습니다.

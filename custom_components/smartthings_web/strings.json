@@ -155,6 +155,9 @@
       "smoke": { "name": "Smoke" },
       "carbon_monoxide": { "name": "Carbon monoxide" }
     },
+    "lock": {
+      "vehicle_door_lock": { "name": "Door lock" }
+    },
     "switch": {
       "vehicle_engine": { "name": "Engine" },
       "vehicle_charging": { "name": "Charging" }

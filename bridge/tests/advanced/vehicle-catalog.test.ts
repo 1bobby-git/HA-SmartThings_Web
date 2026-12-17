@@ -45,11 +45,13 @@ function commandsOf(commands: readonly AdvancedCommandDescriptor[] | undefined) 
 }
 
 describe("Connected vehicle capabilities through the command catalog", () => {
-  test("catalogs startEngine, stopEngine, charge, stop and hvac on/off as receipt-only with vehicle roles", async () => {
+  test("catalogs door lock/unlock, startEngine, stopEngine, charge, stop and hvac on/off as receipt-only with vehicle roles", async () => {
     const result = await buildAll();
     expect(commandsOf(result.commandsByDevice.get("dev_001"))).toEqual([
       "vehiclebattery:charge:accepted_receipt:0",
       "vehiclebattery:stop:accepted_receipt:0",
+      "vehicledoorstate:lock:accepted_receipt:0",
+      "vehicledoorstate:unlock:accepted_receipt:0",
       "vehicleengine:startEngine:accepted_receipt:0",
       "vehicleengine:stopEngine:accepted_receipt:0",
       "vehiclehvacremoteswitch:off:accepted_receipt:0",
@@ -57,12 +59,9 @@ describe("Connected vehicle capabilities through the command catalog", () => {
     ]);
   });
 
-  test("omits vehicleDoorState lock and unlock as dangerous_command and nothing else", async () => {
+  test("publishes vehicleDoorState lock and unlock and omits nothing", async () => {
     const result = await buildAll();
-    expect(result.omissions).toEqual([
-      { component: "identifier_main", capability: "identifier_vehicledoorstate", command: "lock", reason: "dangerous_command" },
-      { component: "identifier_main", capability: "identifier_vehicledoorstate", command: "unlock", reason: "dangerous_command" }
-    ]);
+    expect(result.omissions).toEqual([]);
   });
 
   test("publishes the bounded hvacRemote schema without titles", async () => {
@@ -97,7 +96,7 @@ describe("Connected vehicle capabilities through the command catalog", () => {
   test("state-only vehicle capabilities publish no commands", async () => {
     const result = await buildAll();
     const roles = new Set(result.commandsByDevice.get("dev_001")!.map((command) => command.capabilityRole));
-    expect([...roles].sort()).toEqual(["vehiclebattery", "vehicleengine", "vehiclehvacremoteswitch"]);
+    expect([...roles].sort()).toEqual(["vehiclebattery", "vehicledoorstate", "vehicleengine", "vehiclehvacremoteswitch"]);
   });
 
   test("the generic on/off of other capabilities stays state-confirmed and gets no object argument", async () => {
@@ -134,16 +133,54 @@ describe("Connected vehicle capabilities through the command catalog", () => {
     expect(() => validateCommandArguments(hvac, "on", [])).toThrow("missing_argument");
   });
 
-  test("the policy allows engine, charging and HVAC commands and blocks door lock", () => {
+  test("the policy allows engine, charging and HVAC commands", () => {
     const base: AdvancedCommandDescriptor = {
       component: "identifier_main", capability: "identifier_vehicle", capabilityVersion: 1, command: "startEngine",
       arguments: [], transport: "advanced", confirmation: "accepted_receipt", label: "startEngine", labelSource: "capability"
     };
     for (const command of ["startEngine", "stopEngine", "charge", "stop", "on", "off"]) {
-      expect(safeAdvancedCommandReason({ ...base, command })).toBeUndefined();
+      expect(safeAdvancedCommandReason({ ...base, command, label: command })).toBeUndefined();
     }
-    for (const command of ["lock", "unlock"]) {
-      expect(safeAdvancedCommandReason({ ...base, command, capabilityRole: "vehicledoorstate" })).toBe("dangerous_command");
-    }
+  });
+
+  describe("the vehicle door lock exception", () => {
+    const door = (overrides: Partial<AdvancedCommandDescriptor> = {}): AdvancedCommandDescriptor => ({
+      component: "identifier_6f1e2a", componentRole: "main", capability: "identifier_9b3c4d",
+      capabilityRole: "vehicledoorstate", capabilityVersion: 1, command: "lock", arguments: [],
+      transport: "advanced", confirmation: "accepted_receipt", label: "lock", labelSource: "capability",
+      ...overrides
+    });
+
+    test.each(["lock", "unlock"])("allows the catalog's own vehicleDoorState %s", (command) => {
+      expect(safeAdvancedCommandReason(door({ command, label: command }))).toBeUndefined();
+    });
+
+    test.each([
+      ["no capability role", { capabilityRole: undefined }],
+      ["another vehicle role", { capabilityRole: "vehicleengine" as const }],
+      ["the speech role", { capabilityRole: "speechsynthesis" as const }],
+      ["an argument", { arguments: [{ name: "code", required: false, sensitive: false, schema: { type: "string" as const } }] }],
+      ["state confirmation", { confirmation: "state" as const }],
+      ["a visible web label", { label: "문 잠금", labelSource: "visible_web" as const }],
+      ["a label that is not the command", { label: "lock all doors" }],
+      ["a garage component role", { componentRole: "garage" }],
+      ["a door component", { component: "front door" }],
+      ["another command", { command: "unlockAll", label: "unlockAll" }]
+    ])("still blocks lock with %s", (_name, overrides) => {
+      expect(safeAdvancedCommandReason(door(overrides as Partial<AdvancedCommandDescriptor>))).toBe("dangerous_command");
+    });
+
+    test("a sensitive argument is still reported as sensitive", () => {
+      expect(safeAdvancedCommandReason(door({
+        arguments: [{ name: "pin", required: true, sensitive: true, schema: { type: "string" } }]
+      }))).toBe("sensitive_argument");
+    });
+
+    test("the generic lock capability stays blocked", () => {
+      for (const command of ["lock", "unlock"]) {
+        const { capabilityRole: _role, ...withoutRole } = door({ capability: "identifier_lock", command, label: command });
+        expect(safeAdvancedCommandReason(withoutRole)).toBe("dangerous_command");
+      }
+    });
   });
 });

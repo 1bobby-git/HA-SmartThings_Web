@@ -4709,6 +4709,63 @@ describe("connected vehicle commands", () => {
     store.close();
   });
 
+  test.each(["lock", "unlock"])("dispatches a published vehicle door %s once as receipt-only within 60 s", async (command) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_c4a91e", command, {
+      capabilityRole: "vehicledoorstate", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction, resync } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_c4a91e", command, arguments: [],
+      clientRequestId: `request_vehicle_door_${command}`, requireAdvanced: true, timeout: 60
+    })).resolves.toMatchObject({ status: "accepted_unconfirmed", confirmation: "accepted_receipt" });
+    expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      command, arguments: [], requireAdvanced: true, timeoutMs: 60_000
+    }));
+    expect(resync).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test("rejects arguments on a vehicle door lock before dispatch", async () => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_c4a91e", "unlock", {
+      capabilityRole: "vehicledoorstate", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_c4a91e", command: "unlock", arguments: ["all"],
+      clientRequestId: "request_vehicle_door_args", requireAdvanced: true
+    })).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test.each(["lock", "unlock"])("still refuses a non-vehicle %s descriptor at dispatch", async (command) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_lock", command, { confirmation: "accepted_receipt" })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_lock", command, arguments: [],
+      clientRequestId: `request_generic_${command}`, requireAdvanced: true
+    })).rejects.toMatchObject({ code: "unsupported_command" });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test("an omitted vehicle door command stays blocked", async () => {
+    const store = readyDeviceStore();
+    store.observeAdvancedCommandCatalog("dev_001", [], [
+      { component: "main", capability: "identifier_c4a91e", command: "unlock", reason: "dangerous_command" }
+    ]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_c4a91e", command: "unlock", arguments: [],
+      clientRequestId: "request_vehicle_door_omitted", requireAdvanced: true
+    })).rejects.toMatchObject({ code: "unsupported_command" });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
   test.each(["lock", "unlock"])("does not dispatch a vehicle door %s that the catalog never published", async (command) => {
     const store = readyDeviceStore();
     observeAdvancedCatalog(store, [advancedCommand("identifier_engine", "startEngine", {

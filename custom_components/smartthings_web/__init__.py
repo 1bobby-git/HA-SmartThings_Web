@@ -97,6 +97,7 @@ PLATFORMS = [
     Platform.FAN,
     Platform.IMAGE,
     Platform.LIGHT,
+    Platform.LOCK,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.SCENE,

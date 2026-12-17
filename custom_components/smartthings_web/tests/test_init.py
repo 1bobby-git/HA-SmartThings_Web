@@ -43,6 +43,7 @@ def _install_homeassistant_stubs() -> None:
         FAN = "fan"
         IMAGE = "image"
         LIGHT = "light"
+        LOCK = "lock"
         MEDIA_PLAYER = "media_player"
         NUMBER = "number"
         SCENE = "scene"
