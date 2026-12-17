@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from math import isfinite
 import logging
@@ -266,6 +266,9 @@ class SmartThingsWebRuntime:
             sequence = _event_sequence(event)
             if sequence is None or sequence <= self.inventory.sequence:
                 return False
+            applied = self.apply_device_health(event, device_id)
+            if applied is not None:
+                return applied
             return self.apply_inventory(await self.client.async_get_inventory())
         if event.get("type") != "state":
             return False
@@ -293,6 +296,57 @@ class SmartThingsWebRuntime:
             if sequence <= self.inventory.sequence:
                 return changed
         return self.apply_state(event) or changed
+
+    def apply_device_health(
+        self,
+        event: dict[str, Any],
+        raw_device_id: Any,
+    ) -> bool | None:
+        """Apply one Bridge device health marker without refetching inventory.
+
+        The marker carries everything a full fetch would change for that device.
+        Return None when it cannot stand on its own (a sequence gap, an unknown or
+        merged Cloud/Local device), so the caller falls back to a full fetch.
+        """
+        if event.get("change") != "device_health":
+            return None
+        inventory = self.inventory
+        sequence = _event_sequence(event)
+        online = event.get("online")
+        health_updated_at = event.get("healthUpdatedAt")
+        if (
+            sequence is None
+            or sequence != inventory.sequence + 1
+            or not inventory.ready
+            or not isinstance(raw_device_id, str)
+            or raw_device_id in inventory.device_aliases
+            or raw_device_id in inventory.device_aliases.values()
+            or not isinstance(online, bool)
+            or not isinstance(health_updated_at, str)
+            or not 0 < len(health_updated_at) <= 64
+        ):
+            return None
+        device = inventory.devices.get(raw_device_id)
+        if device is None:
+            return None
+        inventory.sequence = sequence
+        if device.online == online and device.health_updated_at == health_updated_at:
+            return False
+        inventory.devices[raw_device_id] = replace(
+            device,
+            online=online,
+            health_updated_at=health_updated_at,
+        )
+        if device.online == online:
+            return False
+        # Same listeners as a full inventory apply: availability touches every
+        # entity of the device, while discovery does not depend on online.
+        self._notify_listeners(
+            device_ids={raw_device_id},
+            state_keys={(raw_device_id, key) for key in device.states},
+            notify_global=False,
+        )
+        return True
 
     def apply_image_event(self, event: dict[str, Any]) -> bool:
         """Apply one sanitized camera cache update from the Bridge."""

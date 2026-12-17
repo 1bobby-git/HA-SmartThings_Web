@@ -12,9 +12,9 @@ import {
 import { bootstrapDataPaths } from "../bridge/src/security/data-paths.js";
 
 describe("protocol version contract", () => {
-  test("keeps integration 1.8.79 compatible with Bridge 1.8.79 and protocol 7", () => {
-    const expectedBridgeVersion = "1.8.79";
-    const expectedIntegrationVersion = "1.8.79";
+  test("keeps integration 1.8.80 compatible with Bridge 1.8.80 and protocol 7", () => {
+    const expectedBridgeVersion = "1.8.80";
+    const expectedIntegrationVersion = "1.8.80";
     const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as { version?: string };
     const packageLock = JSON.parse(readFileSync("package-lock.json", "utf8")) as {
       version?: string;

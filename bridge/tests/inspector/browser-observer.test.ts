@@ -287,6 +287,29 @@ describe("installBrowserObserver", () => {
     );
   });
 
+  test("does not subscribe to HTTP or console events when the sink drops diagnostics", () => {
+    const existingPage = new Emitter();
+    const futurePage = new Emitter();
+    const socket = new Emitter() as Emitter & { url: () => string };
+    socket.url = () => "wss://example.test/socket";
+    const context = new Emitter() as Emitter & { pages: () => Emitter[] };
+    context.pages = () => [existingPage];
+    const write = vi.fn();
+
+    installBrowserObserver(context, { write, retainsDiagnostics: () => false }, (value) => value);
+    context.emit("page", futurePage);
+    futurePage.emit("websocket", socket);
+    socket.emit("framereceived", { payload: "42[]" });
+    futurePage.emit("crash", undefined);
+
+    expect(context.handlers.has("request")).toBe(false);
+    expect(context.handlers.has("response")).toBe(false);
+    expect(existingPage.handlers.has("console")).toBe(false);
+    expect(futurePage.handlers.has("console")).toBe(false);
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ source: "playwright-websocket-frame" }));
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ source: "page-lifecycle" }));
+  });
+
   test("records service-worker lifecycle metadata without script interception", () => {
     const context = new Emitter() as Emitter & { route?: unknown };
     const worker = new Emitter() as Emitter & { url: () => string };

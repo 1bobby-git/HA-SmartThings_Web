@@ -12,6 +12,22 @@ export interface EventTargetLike {
 
 export interface CaptureSink {
   write(record: Parameters<CaptureStore["write"]>[0]): void;
+  /**
+   * False when the sink drops diagnostic records (HTTP metadata, console text and
+   * response bodies) instead of persisting them. Observers then skip building those
+   * records, which keeps redaction and hashing off the event loop. Missing means true.
+   */
+  retainsDiagnostics?(): boolean;
+  /** True while the bridge itself is loading the Advanced device inventory. */
+  isOwnAdvancedInventoryLoadInFlight?(): boolean;
+}
+
+export function sinkRetainsDiagnostics(sink: CaptureSink): boolean {
+  try {
+    return sink.retainsDiagnostics?.() !== false;
+  } catch {
+    return true;
+  }
 }
 
 export type Redact = (value: unknown) => unknown;
@@ -48,23 +64,28 @@ export function installBrowserObserver(
   const observedServiceWorkers = new WeakSet<object>();
   const observedSockets = new WeakMap<object, { page?: object }>();
   let nextWebsocketConnectionId = 1;
+  // Playwright only forwards request, response and console events that have a
+  // listener, so a sink that drops them should not subscribe at all.
+  const retainsDiagnostics = sinkRetainsDiagnostics(sink);
 
-  context.on("request", (request) => {
-    write(sink, redact, "playwright-request", {
-      url: callString(request, "url"),
-      method: callString(request, "method"),
-      resourceType: callString(request, "resourceType"),
-      headers: callObject(request, "headers")
+  if (retainsDiagnostics) {
+    context.on("request", (request) => {
+      write(sink, redact, "playwright-request", {
+        url: callString(request, "url"),
+        method: callString(request, "method"),
+        resourceType: callString(request, "resourceType"),
+        headers: callObject(request, "headers")
+      });
     });
-  });
 
-  context.on("response", (response) => {
-    write(sink, redact, "playwright-response", {
-      url: callString(response, "url"),
-      status: callNumber(response, "status"),
-      headers: callObject(response, "headers")
+    context.on("response", (response) => {
+      write(sink, redact, "playwright-response", {
+        url: callString(response, "url"),
+        status: callNumber(response, "status"),
+        headers: callObject(response, "headers")
+      });
     });
-  });
+  }
 
   const attachSocket = (socket: unknown, page?: object): void => {
     if (typeof socket !== "object" || socket === null) return;
@@ -133,10 +154,12 @@ export function installBrowserObserver(
   context.on("serviceworker", (worker) => attachServiceWorker(worker, sink, redact, observedServiceWorkers));
 
   for (const page of callArray(context, "pages")) {
-    attachPage(page, sink, redact, observedPages, attachSocket);
+    attachPage(page, sink, redact, observedPages, attachSocket, retainsDiagnostics);
   }
 
-  context.on("page", (page) => attachPage(page, sink, redact, observedPages, attachSocket));
+  context.on("page", (page) =>
+    attachPage(page, sink, redact, observedPages, attachSocket, retainsDiagnostics)
+  );
 }
 
 function observeSmartThingsWebSocketFrame(
@@ -232,15 +255,17 @@ function write(sink: CaptureSink, redact: Redact, source: CaptureSource, payload
 }
 
 function attachPage(page: unknown, sink: CaptureSink, redact: Redact, observedPages: WeakSet<object>,
-  attachSocket: (socket: unknown, page?: object) => void): void {
+  attachSocket: (socket: unknown, page?: object) => void, retainsDiagnostics: boolean): void {
   if (!hasOn(page) || observedPages.has(page)) {
     return;
   }
   observedPages.add(page);
   page.on("websocket", (socket) => attachSocket(socket, page));
-  page.on("console", (message) =>
-    write(sink, redact, "page-console", { type: callString(message, "type"), text: callString(message, "text") })
-  );
+  if (retainsDiagnostics) {
+    page.on("console", (message) =>
+      write(sink, redact, "page-console", { type: callString(message, "type"), text: callString(message, "text") })
+    );
+  }
   page.on("crash", () => write(sink, redact, "page-lifecycle", { event: "crash" }));
 }
 

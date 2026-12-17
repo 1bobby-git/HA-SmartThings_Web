@@ -73,7 +73,8 @@ import { CaptureStore, type SanitizedCaptureRecord } from "./state/capture-store
 import { CameraImageStore } from "./state/camera-image-store.js";
 import {
   DeviceStore,
-  type BridgeAdvancedCommandCatalogUpdate
+  type BridgeAdvancedCommandCatalogUpdate,
+  type BridgeInventory
 } from "./state/device-store.js";
 import { StateReconciliationCoordinator } from "./state/reconciliation-coordinator.js";
 import { StateSyncWatchdog } from "./state/state-sync-watchdog.js";
@@ -119,7 +120,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.79";
+const bridgeVersion = "1.8.80";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -257,13 +258,15 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
   const advancedCommandCatalog = new AdvancedCommandCatalog((id, version) => capabilityCache.get(id, version));
   let advancedCommandCatalogGeneration = 0;
   const buildAdvancedCommandCatalog = async (
-    authoritativeDeviceIds: ReadonlySet<string>
+    authoritativeDeviceIds: ReadonlySet<string>,
+    inventory: BridgeInventory = devices.snapshot()
   ): Promise<void> => {
     const generation = ++advancedCommandCatalogGeneration;
     const { bindings, unresolvedDeviceIds } = advancedCommandCatalogBindings(
       devices,
       volatileIdentifiers,
-      authoritativeDeviceIds
+      authoritativeDeviceIds,
+      inventory
     );
     try {
       const catalog: AdvancedCommandCatalogResult = bindings.length > 0
@@ -274,7 +277,8 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
             omissions: []
           };
       if (generation !== advancedCommandCatalogGeneration) return;
-      const currentDevices = new Map(devices.snapshot().devices.map((device) => [device.id, device]));
+      const currentInventory = devices.snapshot();
+      const currentDevices = new Map(currentInventory.devices.map((device) => [device.id, device]));
       let preservedFailure = false;
       const catalogUpdates: BridgeAdvancedCommandCatalogUpdate[] = [];
       for (const deviceId of [...authoritativeDeviceIds].sort()) {
@@ -309,7 +313,9 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         });
         log.warn("advanced_command_catalog_sync_failed");
       }
-      cameraImages.observeInventory(devices.snapshot());
+      // Catalog updates change commands only; camera images read states, which this
+      // synchronous block cannot change, so the snapshot above is still current for them.
+      cameraImages.observeInventory(currentInventory);
     } catch {
       const current = status.getSnapshot();
       status.update({
@@ -318,11 +324,20 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
       log.warn("advanced_command_catalog_sync_failed");
     }
   };
+  // Lets the CDP observer ignore the reconcile's own Advanced devices response,
+  // which apply() below already handles as the authoritative snapshot.
+  let ownAdvancedInventoryLoads = 0;
   const reconciliation = new StateReconciliationCoordinator({
     load: async () => {
       const context = currentContext;
       const manager = currentKeeperManager;
-      const snapshot = await advancedInventory.getInventory();
+      ownAdvancedInventoryLoads += 1;
+      let snapshot: Awaited<ReturnType<typeof advancedInventory.getInventory>>;
+      try {
+        snapshot = await advancedInventory.getInventory();
+      } finally {
+        ownAdvancedInventoryLoads -= 1;
+      }
       if (stopped || context !== currentContext || manager !== currentKeeperManager) {
         throw new Error("inventory_context_changed");
       }
@@ -344,12 +359,15 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
       devices.observeAdvancedInventorySnapshot(sanitized, {
         authoritativeWholeSnapshot: true
       });
-      cameraImages.observeInventory(devices.snapshot());
+      // One snapshot serves the camera store and the catalog bindings of this apply.
+      const appliedInventory = devices.snapshot();
+      cameraImages.observeInventory(appliedInventory);
       void buildAdvancedCommandCatalog(
         authoritativeDeviceIdsFromSanitizedSnapshot(
           sanitized.devices,
           (deviceId) => aliases.alias("device", deviceId)
-        )
+        ),
+        appliedInventory
       );
       status.update({
         advancedInventoryLastSyncAtMs: Date.now(),
@@ -657,7 +675,8 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     physicalActionProbe,
     devices,
     cameraImages,
-    volatileIdentifiers
+    volatileIdentifiers,
+    () => ownAdvancedInventoryLoads > 0
   );
   const sink = capturePipeline.sink;
   const heartbeat = () => {
@@ -1727,14 +1746,15 @@ function compareSearchParam(
 function advancedCommandCatalogBindings(
   devices: DeviceStore,
   volatileIdentifiers: VolatileIdentifierMap,
-  authoritativeDeviceIds: ReadonlySet<string>
+  authoritativeDeviceIds: ReadonlySet<string>,
+  inventory: BridgeInventory
 ): {
   bindings: AdvancedCommandCatalogBinding[];
   unresolvedDeviceIds: Set<string>;
 } {
   const bindings: AdvancedCommandCatalogBinding[] = [];
   const unresolvedDeviceIds = new Set<string>();
-  for (const device of devices.snapshot().devices) {
+  for (const device of inventory.devices) {
     if (!authoritativeDeviceIds.has(device.id)) continue;
     const capabilityBindings = devices.capabilityBindings(device.id);
     if (capabilityBindings.length === 0) continue;
@@ -1826,7 +1846,8 @@ function createStatusCapturePipeline(
   physicalActionProbe: PhysicalActionCorrelationProbe,
   devices: DeviceStore,
   cameraImages: CameraImageStore,
-  volatileIdentifiers: VolatileIdentifierMap
+  volatileIdentifiers: VolatileIdentifierMap,
+  isOwnAdvancedInventoryLoadInFlight: () => boolean = () => false
 ): { sink: CaptureSink; reset: () => void; resetSnapshotSession: () => void } {
   let analyzer = new ProtocolAnalyzer({ ttlMs: 300_000, maxEntries: 100_000 });
   let protocolFingerprintObserved = false;
@@ -1853,6 +1874,9 @@ function createStatusCapturePipeline(
       protocolFingerprintObserved = false;
     },
     sink: {
+      // Only websocket frames and EventSource messages are used outside the debug log.
+      retainsDiagnostics: () => persistDebugCaptures,
+      isOwnAdvancedInventoryLoadInFlight,
       write(record) {
         // Live state delivery is authoritative; diagnostics must never sit ahead of SSE publication.
         devices.observe(record);

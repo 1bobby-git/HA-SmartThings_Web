@@ -452,6 +452,131 @@ describe("installCdpNetworkObserver", () => {
     expect(JSON.stringify(advanced.mock.calls)).not.toContain("raw-device-001");
   });
 
+  test("without diagnostics reads back only Advanced device snapshots and keeps live frames", async () => {
+    const session = new FakeSession();
+    const write = vi.fn();
+    const advanced = vi.fn();
+    session.bodyResult = {
+      body: JSON.stringify({ items: [{ deviceId: "raw-device-001", label: "Sensor" }] }),
+      base64Encoded: false
+    };
+    const redact = vi.fn((value: unknown) =>
+      JSON.parse(JSON.stringify(value).replaceAll("raw-device-001", "dev_001"))
+    );
+    const advancedUrl = "https://my.smartthings.com/advanced/cupcake-api/api/devices?includeStatus=true";
+
+    await installCdpNetworkObserver(session, { write, retainsDiagnostics: () => false }, redact, {
+      onSmartThingsAdvancedDeviceSnapshot: advanced
+    });
+    await session.emit("Network.requestWillBeSent", {
+      requestId: "state",
+      request: { method: "GET", url: "https://example.test/state" }
+    });
+    await session.emit("Network.responseReceived", {
+      requestId: "state",
+      response: { mimeType: "application/json", url: "https://example.test/state" },
+      type: "XHR"
+    });
+    await session.emit("Network.loadingFinished", { requestId: "state" });
+    await session.emit("Network.requestWillBeSent", {
+      requestId: "advanced-devices",
+      request: { method: "GET", url: advancedUrl }
+    });
+    await session.emit("Network.responseReceived", {
+      requestId: "advanced-devices",
+      response: { mimeType: "application/json", url: advancedUrl },
+      type: "Fetch"
+    });
+    await session.emit("Network.loadingFinished", { requestId: "advanced-devices" });
+    await session.emit("Network.webSocketFrameReceived", {
+      requestId: "ws",
+      response: { payloadData: '42["event"]', opcode: 1 }
+    });
+
+    expect(session.send).toHaveBeenCalledWith(
+      "Network.enable",
+      expect.objectContaining({ maxTotalBufferSize: expect.any(Number), maxResourceBufferSize: expect.any(Number) })
+    );
+    const bodyReads = session.send.mock.calls.filter(([method]) => method === "Network.getResponseBody");
+    expect(bodyReads).toEqual([["Network.getResponseBody", { requestId: "advanced-devices" }]]);
+    expect(advanced).toHaveBeenCalledOnce();
+    expect(advanced).toHaveBeenCalledWith({ items: [expect.objectContaining({ deviceId: "dev_001" })] }, advancedUrl);
+    expect(write.mock.calls.map(([record]) => record.source)).toEqual(["cdp-websocket-frame"]);
+  });
+
+  test("leaves the bridge's own Advanced inventory response to the reconcile that requested it", async () => {
+    const session = new FakeSession();
+    const write = vi.fn();
+    const advanced = vi.fn();
+    const raw = vi.fn();
+    session.bodyResult = {
+      body: JSON.stringify({ items: [{ deviceId: "raw-device-001", label: "Sensor" }] }),
+      base64Encoded: false
+    };
+    let ownLoad = true;
+    const advancedUrl = "https://my.smartthings.com/advanced/cupcake-api/api/devices?limit=200";
+    const emitDevices = async (requestId: string) => {
+      await session.emit("Network.requestWillBeSent", {
+        requestId,
+        request: { method: "GET", url: advancedUrl }
+      });
+      await session.emit("Network.responseReceived", {
+        requestId,
+        response: { mimeType: "application/json", url: advancedUrl },
+        type: "Fetch"
+      });
+      // The bridge's request may settle before Chromium reports loadingFinished.
+      ownLoad = false;
+      await session.emit("Network.loadingFinished", { requestId });
+    };
+
+    await installCdpNetworkObserver(
+      session,
+      { write, retainsDiagnostics: () => false, isOwnAdvancedInventoryLoadInFlight: () => ownLoad },
+      (value) => value,
+      { onSmartThingsAdvancedDeviceSnapshot: advanced, onRawSmartThingsAdvancedDeviceSnapshot: raw }
+    );
+    await emitDevices("own");
+
+    expect(session.send).not.toHaveBeenCalledWith("Network.getResponseBody", expect.anything());
+    expect(advanced).not.toHaveBeenCalled();
+    expect(raw).not.toHaveBeenCalled();
+
+    await emitDevices("page");
+
+    expect(advanced).toHaveBeenCalledOnce();
+    expect(raw).toHaveBeenCalledOnce();
+  });
+
+  test("keeps the bridge's own Advanced inventory body in the debug log without merging it twice", async () => {
+    const session = new FakeSession();
+    const write = vi.fn();
+    const advanced = vi.fn();
+    session.bodyResult = { body: JSON.stringify({ items: [] }), base64Encoded: false };
+    const advancedUrl = "https://my.smartthings.com/advanced/cupcake-api/api/devices?limit=200";
+
+    await installCdpNetworkObserver(
+      session,
+      { write, retainsDiagnostics: () => true, isOwnAdvancedInventoryLoadInFlight: () => true },
+      (value) => value,
+      { onSmartThingsAdvancedDeviceSnapshot: advanced }
+    );
+    await session.emit("Network.requestWillBeSent", {
+      requestId: "own",
+      request: { method: "GET", url: advancedUrl }
+    });
+    await session.emit("Network.responseReceived", {
+      requestId: "own",
+      response: { mimeType: "application/json", url: advancedUrl },
+      type: "Fetch"
+    });
+    await session.emit("Network.loadingFinished", { requestId: "own" });
+
+    expect(session.send).toHaveBeenCalledWith("Network.enable");
+    expect(advanced).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ source: "cdp-response-body" }));
+  });
+
   test("offers raw Advanced snapshots only to the explicit in-memory observer before sanitization", async () => {
     const session = new FakeSession();
     const write = vi.fn();

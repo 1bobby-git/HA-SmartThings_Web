@@ -1012,7 +1012,7 @@ describe("createBridgeRuntime", () => {
     await runtime.browserStartup;
 
     expect(log.info.mock.calls.slice(0, 14)).toEqual([
-      ["bridge_init:version:1.8.79:home_monitor_direct"],
+      ["bridge_init:version:1.8.80:home_monitor_direct"],
       ["bridge_init:data_paths"],
       ["bridge_init:data_paths:data_dir"],
       ["bridge_init:data_paths:profile_dir"],
@@ -1188,16 +1188,49 @@ describe("createBridgeRuntime", () => {
 
       expect(context.pages()).toHaveLength(1);
       expect(context.pages()[0]?.url()).toBe("https://my.smartthings.com/location");
-      expect(context.handlers.get("request")).toHaveLength(1);
+      // Without debug logging nothing persists HTTP metadata, so it is not subscribed.
+      expect(context.handlers.get("request")).toBeUndefined();
+      expect(context.handlers.get("response")).toBeUndefined();
+      expect(context.handlers.get("websocket")).toHaveLength(1);
       expect(context.handlers.get("page")).toHaveLength(2);
       expect(context.cdpSessions).toHaveLength(1);
+      expect(context.cdpSessions[0]?.send).toHaveBeenCalledWith(
+        "Network.enable",
+        expect.objectContaining({ maxTotalBufferSize: expect.any(Number) })
+      );
 
       const futurePage = await context.newPage();
       await context.emit("page", futurePage);
 
       expect(context.cdpSessions).toHaveLength(2);
-      expect(futurePage.handlers.get("console")).toHaveLength(1);
+      expect(futurePage.handlers.get("console")).toBeUndefined();
+      expect(futurePage.handlers.get("websocket")).toHaveLength(1);
       expect(context.handlers.get("page")).toHaveLength(2);
+  });
+
+  test("subscribes to HTTP and console diagnostics only with debug protocol logging", async () => {
+    const root = createTempRoot();
+      const context = new FakeContext([new FakePage("https://my.smartthings.com/location?x=1")]);
+      const runtime = await createBridgeRuntime(
+        createDeps(root, {
+          chromium: { launchPersistentContext: vi.fn(async () => context) },
+          config: {
+            dataDir: root, host: "127.0.0.1", port: 0, heartbeatIntervalMs: 10_000,
+            browserMaxRestarts: 2, browserRetryDelayMs: 0, debugProtocolLogging: true
+          }
+        })
+      );
+      runtimes.push(runtime);
+      await runtime.browserStartup;
+
+      expect(context.handlers.get("request")).toHaveLength(1);
+      expect(context.handlers.get("response")).toHaveLength(1);
+      expect(context.cdpSessions[0]?.send).toHaveBeenCalledWith("Network.enable");
+
+      const futurePage = await context.newPage();
+      await context.emit("page", futurePage);
+
+      expect(futurePage.handlers.get("console")).toHaveLength(1);
   });
 
   test("reloads a restored authenticated keeper only after network observers are attached", async () => {

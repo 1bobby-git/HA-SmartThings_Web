@@ -1,6 +1,7 @@
 import { sanitizeCaptureRecord, type CaptureSource } from "../state/capture-store.js";
 import {
   isSmartThingsSocketIoUrl,
+  sinkRetainsDiagnostics,
   type CaptureSink,
   type Redact
 } from "./browser-observer.js";
@@ -45,6 +46,12 @@ interface TrackedResponse {
 }
 
 const ADVANCED_DEVICE_SNAPSHOT_PARSE_LIMIT_BYTES = 16 * 1024 * 1024;
+// Without diagnostics only Advanced device snapshots are read back, so this session
+// keeps a small response-body buffer instead of Chromium's much larger default.
+const LEAN_NETWORK_BUFFER = {
+  maxTotalBufferSize: 2 * ADVANCED_DEVICE_SNAPSHOT_PARSE_LIMIT_BYTES,
+  maxResourceBufferSize: ADVANCED_DEVICE_SNAPSHOT_PARSE_LIMIT_BYTES
+} as const;
 let nextCdpSessionId = 1;
 
 export async function installCdpNetworkObserver(
@@ -57,14 +64,27 @@ export async function installCdpNetworkObserver(
   const tracked = new Map<string, TrackedResponse>();
   const requestMethods = new Map<string, string>();
   const trackedWebSockets = new Map<string, string>();
+  // The bridge's own reconcile already applies its Advanced inventory directly;
+  // its response must not be parsed, redacted and merged a second time here.
+  const ownInventoryRequests = new Set<string>();
   const sessionScope = `cdp_session_${nextCdpSessionId++}`;
-  await session.send("Network.enable");
+  const retainsDiagnostics = sinkRetainsDiagnostics(sink);
+  const observesAdvancedSnapshots = Boolean(
+    options.onSmartThingsAdvancedDeviceSnapshot || options.onRawSmartThingsAdvancedDeviceSnapshot
+  );
+  if (retainsDiagnostics) await session.send("Network.enable");
+  else await session.send("Network.enable", { ...LEAN_NETWORK_BUFFER });
 
   session.on("Network.requestWillBeSent", (payload) => {
     const requestId = readString(payload, "requestId");
     const request = readObject(payload, "request");
     const method = request ? readString(request, "method") : undefined;
-    if (requestId && method) requestMethods.set(requestId, method);
+    if (!requestId || !method) return;
+    // Without diagnostics only Advanced device snapshots need their method; a request
+    // without a URL keeps it so that responseReceived can still decide.
+    const url = readString(request, "url");
+    if (!retainsDiagnostics && url !== undefined && !isAdvancedDeviceSnapshotUrl(url)) return;
+    requestMethods.set(requestId, method);
   });
   session.on("Network.webSocketCreated", (payload) => {
     const requestId = readString(payload, "requestId");
@@ -127,8 +147,16 @@ export async function installCdpNetworkObserver(
       return;
     }
     const method = requestMethods.get(requestId);
+    const url = readString(response, "url") ?? "";
+    const snapshotCandidate = method === "GET" && isAdvancedDeviceSnapshotUrl(url);
+    const ownInventory = snapshotCandidate && isOwnAdvancedInventoryLoadInFlight(sink);
+    if (!retainsDiagnostics && (!snapshotCandidate || ownInventory || !observesAdvancedSnapshots)) {
+      requestMethods.delete(requestId);
+      return;
+    }
+    if (ownInventory) ownInventoryRequests.add(requestId);
     tracked.set(requestId, {
-      url: readString(response, "url") ?? "",
+      url,
       mimeType: readString(response, "mimeType") ?? "",
       type,
       ...(method ? { method } : {})
@@ -139,6 +167,7 @@ export async function installCdpNetworkObserver(
     if (!requestId) return;
     tracked.delete(requestId);
     requestMethods.delete(requestId);
+    ownInventoryRequests.delete(requestId);
   });
   session.on("Network.loadingFinished", async (payload) => {
     const requestId = readString(payload, "requestId");
@@ -150,19 +179,24 @@ export async function installCdpNetworkObserver(
     }
     const response = tracked.get(requestId);
     tracked.delete(requestId);
+    const ownInventory = ownInventoryRequests.delete(requestId);
     try {
       const body = (await session.send("Network.getResponseBody", { requestId })) as
         | { body?: string; base64Encoded?: boolean }
         | undefined;
-      observeAdvancedDeviceSnapshot(
-        response,
-        body,
-        redact,
-        options.onSmartThingsAdvancedDeviceSnapshot,
-        options.onRawSmartThingsAdvancedDeviceSnapshot
-      );
+      if (!ownInventory) {
+        observeAdvancedDeviceSnapshot(
+          response,
+          body,
+          redact,
+          options.onSmartThingsAdvancedDeviceSnapshot,
+          options.onRawSmartThingsAdvancedDeviceSnapshot
+        );
+      }
+      if (!retainsDiagnostics) return;
       write(sink, redact, "cdp-response-body", normalizeBody(response, requestId, body, limit, redact));
     } catch {
+      if (!retainsDiagnostics) return;
       write(sink, redact, "cdp-response-body", {
         ...response,
         requestId,
@@ -218,6 +252,14 @@ function observeAdvancedDeviceSnapshot(
     observer?.(redact(parsed), response?.url ?? "");
   } catch {
     // Advanced metadata is opportunistic enrichment; malformed JSON must not interrupt capture.
+  }
+}
+
+function isOwnAdvancedInventoryLoadInFlight(sink: CaptureSink): boolean {
+  try {
+    return sink.isOwnAdvancedInventoryLoadInFlight?.() === true;
+  } catch {
+    return false;
   }
 }
 

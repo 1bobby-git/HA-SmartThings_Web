@@ -3256,6 +3256,134 @@ class SmartThingsWebRuntimeTests(unittest.TestCase):
         )
 
 
+class DeviceHealthMarkerTests(unittest.TestCase):
+    """A Bridge device health marker is applied without refetching inventory."""
+
+    @staticmethod
+    def health_event(
+        sequence: int,
+        device_id: str = "dev_001",
+        online: bool = False,
+        updated_at: str = "2026-08-24T21:05:00Z",
+    ) -> dict[str, object]:
+        return {
+            "schemaVersion": 1,
+            "type": "inventory",
+            "sequence": sequence,
+            "change": "device_health",
+            "deviceId": device_id,
+            "online": online,
+            "healthUpdatedAt": updated_at,
+        }
+
+    def test_online_change_is_applied_in_place_without_a_fetch(self) -> None:
+        client = FakeClient()
+        runtime = SmartThingsWebRuntime(
+            client, "loc_001", inventory(10, 20, "2026-08-24T21:00:00Z")
+        )
+
+        changed = asyncio.run(runtime.handle_event(self.health_event(11)))
+
+        self.assertTrue(changed)
+        self.assertEqual(client.calls, 0)
+        self.assertEqual(runtime.inventory.sequence, 11)
+        device = runtime.inventory.devices["dev_001"]
+        self.assertFalse(device.online)
+        self.assertEqual(device.health_updated_at, "2026-08-24T21:05:00Z")
+        self.assertEqual(sensor_value(runtime), 20)
+
+    def test_online_change_notifies_the_same_listeners_as_a_full_fetch(self) -> None:
+        current = inventory(10, 20, "2026-08-24T21:00:00Z")
+        state_key = next(iter(current.devices["dev_001"].states))
+        fetched = deepcopy(current)
+        fetched.sequence = 11
+        fetched.devices["dev_001"].online = False
+        fetched.devices["dev_001"].health_updated_at = "2026-08-24T21:05:00Z"
+
+        def observe(runtime: SmartThingsWebRuntime) -> list[str]:
+            calls: list[str] = []
+            runtime.subscribe(lambda: calls.append("global"))
+            runtime.subscribe_device("dev_001", lambda: calls.append("device"))
+            runtime.subscribe_state("dev_001", state_key, lambda: calls.append("state"))
+            return calls
+
+        in_place = SmartThingsWebRuntime(FakeClient(), "loc_001", deepcopy(current))
+        in_place_calls = observe(in_place)
+        self.assertTrue(in_place.apply_device_health(self.health_event(11), "dev_001"))
+
+        full = SmartThingsWebRuntime(FakeClient(), "loc_001", deepcopy(current))
+        full_calls = observe(full)
+        self.assertTrue(full.apply_inventory(fetched))
+
+        self.assertCountEqual(in_place_calls, ["device", "state"])
+        self.assertCountEqual(in_place_calls, full_calls)
+        self.assertEqual(in_place.inventory, full.inventory)
+
+    def test_newer_health_time_without_online_change_only_advances_the_sequence(self) -> None:
+        client = FakeClient()
+        runtime = SmartThingsWebRuntime(
+            client, "loc_001", inventory(10, 20, "2026-08-24T21:00:00Z")
+        )
+        calls: list[str] = []
+        runtime.subscribe_device("dev_001", lambda: calls.append("device"))
+
+        changed = runtime.apply_device_health(self.health_event(11, online=True), "dev_001")
+
+        self.assertFalse(changed)
+        self.assertEqual(calls, [])
+        self.assertEqual(runtime.inventory.sequence, 11)
+        self.assertEqual(
+            runtime.inventory.devices["dev_001"].health_updated_at,
+            "2026-08-24T21:05:00Z",
+        )
+
+    def test_sequence_gap_falls_back_to_a_full_fetch(self) -> None:
+        latest = inventory(12, 21, "2026-08-24T21:01:00Z")
+        client = FakeClient(latest)
+        runtime = SmartThingsWebRuntime(
+            client, "loc_001", inventory(10, 20, "2026-08-24T21:00:00Z")
+        )
+
+        changed = asyncio.run(runtime.handle_event(self.health_event(12)))
+
+        self.assertTrue(changed)
+        self.assertEqual(client.calls, 1)
+        self.assertEqual(runtime.inventory.sequence, 12)
+        self.assertTrue(runtime.inventory.devices["dev_001"].online)
+
+    def test_unknown_or_merged_devices_fall_back_to_a_full_fetch(self) -> None:
+        for device_id, aliases in (
+            ("dev_999", {}),
+            ("dev_001", {"dev_002": "dev_001"}),
+            ("dev_002", {"dev_002": "dev_001"}),
+        ):
+            with self.subTest(device_id=device_id, aliases=aliases):
+                current = inventory(10, 20, "2026-08-24T21:00:00Z")
+                current.device_aliases = dict(aliases)
+                latest = deepcopy(current)
+                latest.sequence = 11
+                client = FakeClient(latest)
+                runtime = SmartThingsWebRuntime(client, "loc_001", current)
+
+                asyncio.run(runtime.handle_event(self.health_event(11, device_id=device_id)))
+
+                self.assertEqual(client.calls, 1)
+                self.assertTrue(runtime.inventory.devices["dev_001"].online)
+
+    def test_plain_inventory_marker_still_fetches(self) -> None:
+        latest = inventory(11, 21, "2026-08-24T21:01:00Z")
+        client = FakeClient(latest)
+        runtime = SmartThingsWebRuntime(
+            client, "loc_001", inventory(10, 20, "2026-08-24T21:00:00Z")
+        )
+
+        self.assertIsNone(
+            runtime.apply_device_health({"type": "inventory", "sequence": 11}, None)
+        )
+        self.assertTrue(asyncio.run(runtime.handle_event({"type": "inventory", "sequence": 11})))
+        self.assertEqual(client.calls, 1)
+
+
 def inventory(sequence: int, value: int, updated_at: str) -> BridgeInventory:
     state = BridgeState(
         component="identifier_component_main",
