@@ -1,3 +1,11 @@
+## 1.8.79
+
+- Bridge: 홈미니처럼 `speechSynthesis`를 쓰는 기기에서 `SmartThings Web: Speak` 방송은 나오는데 `command_execution_failed` 오류가 뜰 수 있던 부분을 수정했습니다. SmartThings 명령 응답의 상태는 `ACCEPTED`·`COMPLETED`·`FAILED` 중 하나인데, Bridge는 `ACCEPTED`만 정상으로 보고 명령을 이미 실행한 기기가 보내는 `COMPLETED`를 응답 형식 오류로 처리했습니다. 이제 `COMPLETED`도 전달 확인으로 인정합니다. 두 값 모두 상태 확인으로는 쓰지 않습니다.
+- Bridge: 응답 상태가 `FAILED`이면 형식 오류 대신 명령 거부로 구분합니다. 호출자에게는 지금처럼 `command_execution_failed`로 보고됩니다.
+- Bridge: 전달 확인만 하는 Advanced 명령(Speak 등)의 요청 시간 제한이 10초로 고정되어, 말하기가 끝난 뒤에 응답하는 기기에서는 방송이 나와도 시간 초과로 실패할 수 있었습니다. 이제 서비스의 `timeout`(기본 30초)이 이 요청의 시간 제한으로 쓰이며, 최대 60초입니다.
+- Bridge: Advanced 명령 실패 로그 `command_route:advanced:dispatch:failed:` 뒤에 실제 원인(`advanced_timeout`, `advanced_response_invalid`, `advanced_command_failed`, `advanced_http_error` 등)을 남깁니다. 지금까지는 항상 `command_execution_failed`로만 남았습니다.
+- 이 변경은 Bridge 앱 업데이트가 필요합니다. Bridge 앱과 HACS 통합 버전은 1.8.79입니다. 통합 코드는 버전 외에 바뀌지 않았습니다.
+
 ## 1.8.78
 
 - Bridge: 로그인 후 `find api/device` 응답에 기기 섹션(`basic`·`cloud`·`camera`)이 하나도 없는 카드가 섞여 있으면 응답 전체를 `snapshot:device_cards:response_shape`로 차단하던 문제를 수정했습니다(#125, 카드 258장 중 1장). 이 카드는 어떤 기기도 가리키지 않으므로 건너뛰고, 기기를 식별할 수 있는 카드가 하나 이상 있을 때만 응답을 인정합니다. 기기 카드 개수는 식별 가능한 카드만 셉니다.

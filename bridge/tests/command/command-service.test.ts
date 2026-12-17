@@ -903,6 +903,48 @@ describe("SafeCommandService", () => {
     );
   });
 
+  test("bounds the Advanced POST of a receipt-only TTS command by the caller timeout", async () => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [
+      advancedCommand("identifier_speechSynthesis", "speak", {
+        confirmation: "accepted_receipt",
+        arguments: [
+          { name: "phrase", required: true, sensitive: false, schema: { type: "string" } }
+        ]
+      })
+    ]);
+    const executeDeviceAction = vi.fn(async (_input: DeviceActionExecutionInput) => ({
+      state: "ACCEPTED" as const,
+      transport: "advanced" as const,
+      acceptedAtMs: Date.now()
+    }));
+    const service = new SafeCommandService({
+      devices: store,
+      status: connectedStatus(),
+      executor: { executeDeviceAction },
+      timeoutMs: 20,
+      resync: vi.fn(async () => undefined)
+    });
+    const request = {
+      targetType: "device",
+      targetId: "dev_001",
+      component: "main",
+      capability: "identifier_speechSynthesis",
+      command: "speak",
+      arguments: ["hello"],
+      requireAdvanced: true
+    };
+
+    await service.execute({ ...request, timeout: 30, clientRequestId: "request_tts_timeout_30" });
+    await service.execute({ ...request, timeout: 120, clientRequestId: "request_tts_timeout_120" });
+    await service.execute({ ...request, clientRequestId: "request_tts_timeout_default" });
+
+    expect(executeDeviceAction.mock.calls[0]![0]).toMatchObject({ timeoutMs: 30_000 });
+    // The authenticated page request accepts at most 60 seconds.
+    expect(executeDeviceAction.mock.calls[1]![0]).toMatchObject({ timeoutMs: 60_000 });
+    expect(executeDeviceAction.mock.calls[2]![0]).not.toHaveProperty("timeoutMs");
+  });
+
   test("enforces descriptor string maxLength for Advanced TTS arguments", async () => {
     const store = readyDeviceStore();
     observeAdvancedCatalog(store, [

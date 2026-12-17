@@ -24,7 +24,8 @@ export type AdvancedCommandErrorCode =
   | "request_failed"
   | "timeout"
   | "http_error"
-  | "response_invalid";
+  | "response_invalid"
+  | "command_failed";
 
 export class AdvancedCommandError extends CommandTransportError {
   constructor(readonly advancedCode: AdvancedCommandErrorCode) {
@@ -44,6 +45,8 @@ export interface AdvancedCommandAdapterOptions {
 }
 
 const TOKEN = /^[A-Za-z0-9_.:-]{1,256}$/u;
+/** The authenticated page request rejects anything above this bound. */
+const MAX_COMMAND_TIMEOUT_MS = 60_000;
 
 export class AdvancedCommandAdapter implements CommandTransport {
   readonly name = "advanced" as const;
@@ -64,6 +67,14 @@ export class AdvancedCommandAdapter implements CommandTransport {
     const capability = resolveIdentifier(request.capability, this.options.resolveRawIdentifier);
     if (!deviceId || !component || !capability) throw new AdvancedCommandError("unsupported");
     if (!TOKEN.test(request.command)) throw new AdvancedCommandError("invalid_arguments");
+    if (
+      request.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(request.timeoutMs) ||
+        request.timeoutMs < 1 ||
+        request.timeoutMs > MAX_COMMAND_TIMEOUT_MS)
+    ) {
+      throw new AdvancedCommandError("invalid_arguments");
+    }
     let arguments_: unknown[];
     try {
       arguments_ = await this.validateArguments(capability, request);
@@ -96,6 +107,7 @@ export class AdvancedCommandAdapter implements CommandTransport {
             method: "POST",
             path: advancedEndpoints.deviceCommands(deviceId),
             body,
+            ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
             // Use the live application service for single switch commands too.
             // Only fall back when no application command has been attempted.
             ...(capability === "switch" && ["on", "off"].includes(request.command)
@@ -225,7 +237,13 @@ function parseReceipt(
   if (first.status === "UNSUPPORTED" || first.status === "NOT_SUPPORTED") {
     throw new AdvancedCommandError("unsupported");
   }
-  if (first.status !== "ACCEPTED") throw new AdvancedCommandError("response_invalid");
+  // SmartThings CommandResults.status is ACCEPTED | COMPLETED | FAILED. A device
+  // that already ran the command (for example a stateless speechSynthesis.speak)
+  // answers COMPLETED; both are delivery receipts, never state confirmation.
+  if (first.status === "FAILED") throw new AdvancedCommandError("command_failed");
+  if (first.status !== "ACCEPTED" && first.status !== "COMPLETED") {
+    throw new AdvancedCommandError("response_invalid");
+  }
   const commandId = typeof first.id === "string" && first.id.length <= 256 ? first.id : undefined;
   return {
     state: "ACCEPTED",
@@ -293,6 +311,7 @@ function transportCode(code: AdvancedCommandErrorCode): CommandTransportErrorCod
   if (code === "device_offline") return "offline";
   if (code === "response_invalid") return "response_invalid";
   if (code === "http_error") return "http_error";
+  if (code === "command_failed") return "rejected";
   return "transient";
 }
 

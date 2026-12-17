@@ -187,6 +187,62 @@ describe("AdvancedCommandAdapter", () => {
     await expect(new AdvancedCommandAdapter({ session: malformed, ...options }).execute(request))
       .rejects.toThrowError(new AdvancedCommandError("response_invalid"));
   });
+
+  test("accepts a COMPLETED receipt from a device that already ran the command", async () => {
+    // SmartThings CommandResults.status is ACCEPTED | COMPLETED | FAILED. A
+    // stateless command such as speechSynthesis.speak can come back COMPLETED;
+    // that is a successful receipt, not a malformed response.
+    const session = new FakeSession({ results: [{ id: "command-tts", status: "COMPLETED" }] });
+    const adapter = new AdvancedCommandAdapter({
+      session,
+      resolveRawDeviceId: () => "raw-device",
+      resolveRawIdentifier: (value) => (value.includes("main") ? "main" : "speechSynthesis")
+    });
+
+    await expect(adapter.execute({
+      deviceId: "dev_001",
+      component: "identifier_main",
+      capability: "identifier_speechSynthesis",
+      command: "speak",
+      arguments: ["hello"]
+    })).resolves.toMatchObject({ state: "ACCEPTED", transport: "advanced", commandId: "command-tts" });
+    expect(session.requestMock).toHaveBeenCalledOnce();
+  });
+
+  test("reports a FAILED receipt as command_failed instead of a malformed response", async () => {
+    const session = new FakeSession({ results: [{ status: "FAILED" }] });
+    const adapter = new AdvancedCommandAdapter({
+      session,
+      resolveRawDeviceId: () => "raw-device",
+      resolveRawIdentifier: () => "main"
+    });
+
+    await expect(adapter.execute({
+      deviceId: "dev_001", component: "main", capability: "switch", command: "on", arguments: []
+    })).rejects.toThrowError(new AdvancedCommandError("command_failed"));
+  });
+
+  test("passes a caller timeout to the single-command POST and omits it otherwise", async () => {
+    const session = new FakeSession({ results: [{ status: "ACCEPTED" }] });
+    const adapter = new AdvancedCommandAdapter({
+      session,
+      resolveRawDeviceId: () => "raw-device",
+      resolveRawIdentifier: (value) => (value.includes("main") ? "main" : "speechSynthesis")
+    });
+    const request: RoutedCommandRequest = {
+      deviceId: "dev_001",
+      component: "identifier_main",
+      capability: "identifier_speechSynthesis",
+      command: "speak",
+      arguments: ["hello"]
+    };
+
+    await adapter.execute({ ...request, timeoutMs: 30_000 });
+    await adapter.execute(request);
+
+    expect(session.requests[0]).toMatchObject({ endpoint: "commands", method: "POST", timeoutMs: 30_000 });
+    expect(session.requests[1]).not.toHaveProperty("timeoutMs");
+  });
 });
 
 describe("opt-in multi-command validation and cancellation", () => {

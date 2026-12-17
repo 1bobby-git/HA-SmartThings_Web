@@ -156,7 +156,8 @@ export class AdvancedFirstCommandExecutor implements SafeCommandExecutor {
         ? {}
         : { capabilityVersion: input.capabilityVersion }),
       command: input.nativeCommand ?? input.optionCommand ?? input.command,
-      arguments: input.arguments
+      arguments: input.arguments,
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs })
     };
     this.#diagnostic({ transport: "advanced", stage: "dispatch", outcome: "attempt" });
     try {
@@ -164,7 +165,7 @@ export class AdvancedFirstCommandExecutor implements SafeCommandExecutor {
       this.#diagnostic({ transport: "advanced", stage: "receipt", outcome: "accepted" });
       return receipt;
     } catch (error) {
-      this.#diagnostic({ transport: "advanced", stage: "dispatch", outcome: "failed", code: safeCommandCode(error) });
+      this.#diagnostic({ transport: "advanced", stage: "dispatch", outcome: "failed", code: advancedFailureCode(error) });
       if (error instanceof CommandTransportError) {
         if (error.code === "authentication") throw new Error("command_login_required");
         if (error.code === "unsupported") throw new Error("command_control_not_found");
@@ -305,6 +306,15 @@ export class AdvancedFirstCommandExecutor implements SafeCommandExecutor {
     if (!this.legacy.executeLocationAction) throw new Error("command_control_not_found");
     return await this.legacy.executeLocationAction(input);
   }
+}
+
+/** Keep the fixed transport reason (timeout, response_invalid, command_failed,
+ * http_error...) in the log; the caller still only sees the safe command code. */
+function advancedFailureCode(error: unknown): string {
+  if (error instanceof CommandTransportError && /^[a-z_]{1,40}$/u.test(error.message)) {
+    return `advanced_${error.message}`;
+  }
+  return safeCommandCode(error);
 }
 
 function safeCommandCode(error: unknown): string {

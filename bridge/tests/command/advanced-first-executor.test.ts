@@ -199,6 +199,31 @@ describe("AdvancedFirstCommandExecutor", () => {
     expect(fallback.executeDeviceAction).not.toHaveBeenCalled();
   });
 
+  test("forwards the caller timeout to Advanced and logs the transport failure reason", async () => {
+    const diagnostics: object[] = [];
+    const advancedTransport = advanced(async () => {
+      const error = new CommandTransportError("response_invalid", "advanced");
+      throw error;
+    });
+    const executor = new AdvancedFirstCommandExecutor(advancedTransport, legacy(), {
+      onDiagnostic: (event) => diagnostics.push(event)
+    });
+
+    await expect(
+      executor.executeDeviceAction({ ...action, requireAdvanced: true, timeoutMs: 30_000 })
+    ).rejects.toThrowError("command_execution_failed");
+    expect(advancedTransport.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: 30_000 })
+    );
+    expect(diagnostics).toContainEqual({
+      transport: "advanced",
+      stage: "dispatch",
+      outcome: "failed",
+      code: "advanced_response_invalid"
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("dev_001");
+  });
+
   test("does not invoke fallback after a non-unsupported Advanced error", async () => {
     const fallback = legacy();
     const executor = new AdvancedFirstCommandExecutor(

@@ -111,6 +111,8 @@ export interface DeviceActionExecutionInput {
   nativeCommand?: string;
   requireAdvanced?: boolean;
   requireLocationNative?: boolean;
+  /** Caller bound for a receipt-only Advanced POST (1-60 s). */
+  timeoutMs?: number;
 }
 
 export interface ComponentActionExecutionInput {
@@ -647,7 +649,12 @@ export class SafeCommandService {
           locationId: device.locationId,
           locationNames,
           ...(roomName ? { roomName } : {}),
-          requireAdvanced: true
+          requireAdvanced: true,
+          // A receipt-only command has no state wait, so the caller's timeout
+          // bounds the POST itself (a device may answer only after it ran).
+          ...(effective.timeout === undefined
+            ? {}
+            : { timeoutMs: Math.min(effective.timeout, 60) * 1_000 })
         });
         return acceptedUnconfirmed(
           effective.clientRequestId, snapshot.sequence, transportForExecution(receipt)

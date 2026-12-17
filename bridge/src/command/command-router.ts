@@ -5,6 +5,8 @@ export interface RoutedCommandRequest {
   capabilityVersion?: number;
   command: string;
   arguments: unknown[];
+  /** Upper bound for one uncertain POST; the transport's default applies when omitted. */
+  timeoutMs?: number;
 }
 
 export type CommandTransportName = "advanced" | "location_native" | "internal" | "dom";
@@ -25,6 +27,7 @@ export type CommandTransportErrorCode =
   | "invalid_arguments"
   | "offline"
   | "response_invalid"
+  | "rejected"
   | "http_error";
 
 export class CommandTransportError extends Error {
