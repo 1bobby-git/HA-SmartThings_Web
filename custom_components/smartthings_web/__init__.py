@@ -68,6 +68,7 @@ from .models import (
     switch_name_overrides,
 )
 from .services import async_setup_services
+from .vehicle import vehicle_hvac_commands
 from .room_assignment import (
     device_owner_ids,
     devices_for_config_entry,
@@ -726,6 +727,8 @@ def _migrate_entity_registry(
                 expected_uids.add(
                     f"{device.device_id}_{command_suffix(kind, command)}"
                 )
+        for kind in vehicle_hvac_commands(device):
+            expected_uids.add(f"{device.device_id}_vehicle_hvac_remote_{kind}")
         if is_fan_device(device):
             expected_uids.add(f"{device.device_id}_fan")
         if is_media_device(device):

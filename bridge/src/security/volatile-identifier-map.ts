@@ -14,6 +14,7 @@ const SEMANTIC_IDENTIFIER_ROLES = new Set([
   "cooler",
   "curdmaker",
   "cvroom",
+  "drivingstatus",
   "freezer",
   "hca.main",
   "icemaker",
@@ -30,7 +31,19 @@ const SEMANTIC_IDENTIFIER_ROLES = new Set([
   "switch2",
   "switch3",
   "switch4",
-  "switch5"
+  "switch5",
+  "vehiclebattery",
+  "vehicledoorstate",
+  "vehicleengine",
+  "vehiclefuellevel",
+  "vehiclehvac",
+  "vehiclehvacremoteswitch",
+  "vehicleinformation",
+  "vehicleodometer",
+  "vehiclerange",
+  "vehicletirepressuremonitor",
+  "vehiclewarning",
+  "vehiclewindowstate"
 ]);
 const MAX_IDENTIFIER_LENGTH = 256;
 const MAX_WALK_DEPTH = 24;

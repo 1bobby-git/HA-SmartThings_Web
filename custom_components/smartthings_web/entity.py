@@ -34,6 +34,7 @@ _DEVICE_TYPE_ICONS = {
     "air_purifier": "mdi:air-purifier",
     "camera": "mdi:cctv",
     "camera_security": "mdi:cctv",
+    "car": "mdi:car",
     "contact_sensor": "mdi:door",
     "dishwasher": "mdi:dishwasher",
     "dryer": "mdi:tumble-dryer",

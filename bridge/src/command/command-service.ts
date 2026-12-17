@@ -2,6 +2,7 @@ import { LightDispatchCache } from "./light-dispatch-cache.js";
 import { LightPlanError, buildLightPlan, lightPlanMatches, lightPlanHasFreshEvidence, lightValueMatches, type LightExpectedState } from "./light-plan.js";
 import { type LightPreflightReason, prepareLightDispatch, type LightDispatchPreview } from "./light-dispatch-plan.js";
 import { validColorArgument } from "../advanced/color-argument.js";
+import { validHvacRemoteArgument } from "../advanced/hvac-remote-argument.js";
 import type { RoutedCommandRequest } from "./command-router.js";
 import { normalizeLocationArmState } from "../state/location-arm-state.js";
 import { enqueueWithDeadline } from "./bounded-command-queue.js";
@@ -1302,7 +1303,14 @@ function normalizeRequest(targetType: SafeCommandRequest["targetType"], targetId
     if (input.arguments.length !== 1 || typeof input.arguments[0] !== "number" || !Number.isFinite(input.arguments[0])) throw new SafeCommandError("invalid_arguments");
   } else if (input.command === "playTrackAndResume") {
     if (input.arguments.length !== 1 || typeof input.arguments[0] !== "string" || input.arguments[0].length < 1 || input.arguments[0].length > 2048 || /[\u0000-\u001f\u007f]/u.test(input.arguments[0])) throw new SafeCommandError("invalid_arguments");
-  } else if (isSupportedDeviceCommand(input.command) && input.arguments.length !== 0) {
+  } else if (
+    isSupportedDeviceCommand(input.command) &&
+    input.arguments.length !== 0 &&
+    // A catalog command (vehicleHvacRemoteSwitch.on(hvacRemote)) may share a
+    // native name. requireAdvanced resolves only through the descriptor, whose
+    // argument contract is validated in resolveAdvancedDescriptor.
+    input.requireAdvanced !== true
+  ) {
     throw new SafeCommandError("invalid_arguments");
   }
   if (typeof input.clientRequestId !== "string" || !clientRequestPattern.test(input.clientRequestId)) throw new SafeCommandError("invalid_client_request_id");
@@ -2515,7 +2523,8 @@ function validateAdvancedDescriptorValue(
   if (schema.type === "array" && !Array.isArray(value)) {
     throw new SafeCommandError("invalid_arguments");
   }
-  if (schema.type === "object" && "properties" in schema && !validColorArgument(schema, value)) {
+  if (schema.type === "object" && "properties" in schema &&
+      !(validColorArgument(schema, value) || validHvacRemoteArgument(schema, value))) {
     throw new SafeCommandError("invalid_arguments");
   }
   if (schema.type === "object" && !isRecord(value)) {

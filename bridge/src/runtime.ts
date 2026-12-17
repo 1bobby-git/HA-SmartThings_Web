@@ -32,6 +32,7 @@ import {
   type AdvancedCommandCatalogResult,
   type CapabilityBinding as AdvancedCommandCatalogBinding
 } from "./advanced/command-catalog.js";
+import { isAdvancedCommandCapabilityRole } from "./advanced/command-catalog-types.js";
 import {
   CapabilityDefinitionCache,
   parseCapabilityDefinition
@@ -120,7 +121,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.80";
+const bridgeVersion = "1.8.81";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -1778,7 +1779,7 @@ function advancedCommandCatalogBindings(
         component: binding.component,
         ...(binding.componentRole ? { componentRole: binding.componentRole } : {}),
         capability: binding.capability,
-        ...(capabilityRole === "speechsynthesis" ? { capabilityRole } : {}),
+        ...(isAdvancedCommandCapabilityRole(capabilityRole) ? { capabilityRole } : {}),
         rawCapability,
         version: binding.version
       });

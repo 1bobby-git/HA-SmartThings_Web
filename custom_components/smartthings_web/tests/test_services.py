@@ -37,16 +37,18 @@ from smartthings_web.services import (  # noqa: E402
     EXECUTE_COMMAND_SCHEMA,
     LIST_COMMANDS_SCHEMA,
     SPEAK_SCHEMA,
+    VEHICLE_HVAC_START_SCHEMA,
     async_handle_execute_command,
     async_handle_list_commands,
     async_handle_reconnect_realtime,
     async_handle_reload_inventory,
     async_handle_refresh_device,
     async_handle_speak,
+    async_handle_vehicle_hvac_start,
     async_setup_services,
 )
 
-from smartthings_web.models import BridgeCommandArgument, BridgeCommandDescriptor  # noqa: E402
+from smartthings_web.models import BridgeCommandArgument, BridgeCommandDescriptor, BridgeDevice  # noqa: E402
 
 
 def _catalog(*commands: BridgeCommandDescriptor, omissions: dict[str, int] | None = None) -> object:
@@ -118,6 +120,7 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "list_commands",
                 "speak",
+                "vehicle_hvac_start",
                 "reload_inventory",
                 "refresh_device",
                 "reconnect_realtime",
@@ -603,6 +606,55 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
             confirm=False,
             timeout=30,
         )
+
+    def _vehicle_hass(self, *descriptors: BridgeCommandDescriptor):
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        car = BridgeDevice(device_id="dev_car", location_id="loc_001", room_id=None, name="Car",
+                           device_type=None, online=True, commands=descriptors)
+        runtime = SimpleNamespace(client=client, inventory=SimpleNamespace(devices={"dev_car": car}))
+        hass = SimpleNamespace(config_entries=SimpleNamespace(
+            async_entries=lambda _domain: [SimpleNamespace(runtime_data=runtime)]))
+        return hass, client
+
+    def _hvac_on(self) -> BridgeCommandDescriptor:
+        return _descriptor(
+            component="identifier_main", capability="identifier_hvac",
+            capability_role="vehiclehvacremoteswitch", command="on",
+            arguments=(BridgeCommandArgument(name="hvacRemote", required=True, sensitive=False, schema={
+                "type": "object", "required": [], "additionalProperties": False,
+                "properties": {
+                    "ignitionDuration": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "temperature": {"type": "object", "required": ["value", "unit"],
+                                    "additionalProperties": False, "properties": {
+                                        "value": {"type": "number", "minimum": -460, "maximum": 10000},
+                                        "unit": {"type": "string", "enum": ["F", "C"]}}},
+                    "defog": {"type": "string", "enum": ["on", "off"]},
+                }}),),
+        )
+
+    async def test_vehicle_hvac_start_sends_only_given_fields_receipt_only(self) -> None:
+        hass, client = self._vehicle_hass(self._hvac_on())
+        await async_handle_vehicle_hvac_start(hass, SimpleNamespace(data=VEHICLE_HVAC_START_SCHEMA(
+            {"device_id": "dev_car", "temperature": 23, "defog": "on"})))
+        client.async_execute_command.assert_awaited_once_with(
+            target_type="device", target_id="dev_car", component="identifier_main",
+            capability="identifier_hvac", command="on",
+            arguments=[{"temperature": {"value": 23.0, "unit": "C"}, "defog": "on"}],
+            require_advanced=True, confirm=False, timeout=60,
+        )
+
+    async def test_vehicle_hvac_start_needs_a_published_command(self) -> None:
+        hass, client = self._vehicle_hass(_descriptor(capability_role="vehicleengine", command="startEngine"))
+        with self.assertRaisesRegex(Exception, "command_control_not_found"):
+            await async_handle_vehicle_hvac_start(hass, SimpleNamespace(data=VEHICLE_HVAC_START_SCHEMA(
+                {"device_id": "dev_car"})))
+        client.async_execute_command.assert_not_awaited()
+
+    def test_vehicle_hvac_start_schema_bounds(self) -> None:
+        for payload in ({"device_id": "dev_car", "duration": 101}, {"device_id": "dev_car", "defog": "auto"},
+                        {"device_id": "dev_car", "temperature_unit": "K"}, {"device_id": "dev_car", "extra": 1}):
+            with self.subTest(payload=payload), self.assertRaises(vol.Invalid):
+                VEHICLE_HVAC_START_SCHEMA(payload)
 
     async def test_speak_routes_aliased_speech_synthesis_descriptor_by_safe_role(self) -> None:
         speech = _descriptor(

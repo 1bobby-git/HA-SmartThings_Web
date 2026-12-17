@@ -18,6 +18,7 @@ from yarl import URL
 from .const import bridge_url_candidates, normalize_bridge_url
 from .device_identity import canonicalize_duplicate_devices
 from .color_schema import parse_color_schema
+from .vehicle_schema import parse_hvac_remote_schema
 from .models import (
     BridgeAdvancedDeviceMetadata,
     BridgeCommandArgument,
@@ -75,7 +76,13 @@ _COMMAND_OMISSION_REASONS = {
     "sensitive_argument",
     "schema_invalid",
 }
-_SAFE_COMMAND_CAPABILITY_ROLES = {"speechsynthesis"}
+_SAFE_COMMAND_CAPABILITY_ROLES = {
+    "speechsynthesis",
+    "vehiclebattery",
+    "vehicledoorstate",
+    "vehicleengine",
+    "vehiclehvacremoteswitch",
+}
 _SAFE_BRIDGE_ERROR_CODES = {
     "bridge_api_unavailable",
     "bridge_auth_failed",
@@ -750,7 +757,7 @@ def _safe_command_schema(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     if raw.get("type") == "object" and "properties" in raw:
-        return parse_color_schema(raw)
+        return parse_color_schema(raw) or parse_hvac_remote_schema(raw)
     try:
         if len(json.dumps(raw, sort_keys=True, separators=(",", ":"))) > _MAX_SCHEMA_BYTES:
             return None

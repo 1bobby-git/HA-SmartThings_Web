@@ -83,13 +83,18 @@ entity_module.migrate_entity_original_name = lambda *_args, **_kwargs: None  # t
 sys.modules["smartthings_web.entity"] = entity_module
 
 from smartthings_web.models import (  # noqa: E402
+    BridgeCommandDescriptor,
     BridgeControl,
     BridgeDevice,
     BridgeInventory,
     BridgeState,
     SmartThingsWebRuntime,
 )
-from smartthings_web.switch import SmartThingsWebSwitch, async_setup_entry  # noqa: E402
+from smartthings_web.switch import (  # noqa: E402
+    SmartThingsWebSwitch,
+    SmartThingsWebVehicleSwitch,
+    async_setup_entry,
+)
 
 
 def _device(*, with_control: bool) -> tuple[BridgeDevice, BridgeState]:
@@ -656,3 +661,60 @@ class SmartThingsWebSwitchTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _vehicle_command(command: str, capability_role: str = "vehicleengine") -> BridgeCommandDescriptor:
+    return BridgeCommandDescriptor(
+        component="identifier_main", capability="identifier_engine", capability_version=1,
+        command=command, arguments=(), transport="advanced", confirmation="accepted_receipt",
+        label=command, label_source="capability", component_role="main", capability_role=capability_role,
+    )
+
+
+def _vehicle_device(value: str, *commands: str) -> BridgeDevice:
+    engine = BridgeState("identifier_main", "identifier_engine", "engineState", value, None,
+                         "2026-12-17T00:00:00Z", "main", "vehicleengine")
+    # A detail-view toggle for the same state must not add a second, generic switch.
+    control = BridgeControl("toggle:engine", "toggle", "Engine", component=engine.component,
+                            capability=engine.capability, attribute=engine.attribute, commands=("on", "off"))
+    return BridgeDevice("dev_car", "loc_001", "room_001", "Car", None, True,
+                        states={engine.key: engine}, controls={"toggle:engine": control},
+                        commands=tuple(_vehicle_command(item) for item in commands))
+
+
+class SmartThingsWebVehicleSwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def _setup(self, device: BridgeDevice, client: object) -> list[object]:
+        entry = SimpleNamespace(runtime_data=_runtime(device, client), async_on_unload=lambda _callback: None)
+        added: list[object] = []
+        await async_setup_entry(object(), entry, added.extend)
+        return added
+
+    async def test_engine_switch_replaces_any_generic_toggle(self) -> None:
+        added = await self._setup(_vehicle_device("off", "startEngine", "stopEngine"), object())
+        self.assertEqual([type(item) for item in added], [SmartThingsWebVehicleSwitch])
+        self.assertIs(added[0].is_on, False)
+
+    async def test_engine_switch_reports_only_known_states(self) -> None:
+        for value, expected in (("running", True), ("starting", True), ("off", False), ("unknown", None)):
+            added = await self._setup(_vehicle_device(value, "startEngine", "stopEngine"), object())
+            self.assertIs(added[0].is_on, expected, value)
+
+    async def test_start_and_stop_are_receipt_only_with_the_vehicle_timeout(self) -> None:
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        added = await self._setup(_vehicle_device("off", "startEngine", "stopEngine"), client)
+        await added[0].async_turn_on()
+        await added[0].async_turn_off()
+        calls = client.async_execute_command.await_args_list
+        self.assertEqual([call.kwargs["command"] for call in calls], ["startEngine", "stopEngine"])
+        for call in calls:
+            self.assertEqual(call.kwargs | {"command": None}, {
+                "target_type": "device", "target_id": "dev_car", "component": "identifier_main",
+                "capability": "identifier_engine", "command": None, "arguments": [],
+                "require_advanced": True, "confirm": False, "timeout": 60,
+            })
+        self.assertIs(added[0].is_on, False)
+
+    async def test_without_both_commands_the_vehicle_switch_is_not_created(self) -> None:
+        added = await self._setup(_vehicle_device("off", "startEngine"), object())
+        self.assertNotIn(SmartThingsWebVehicleSwitch, [type(item) for item in added])
+

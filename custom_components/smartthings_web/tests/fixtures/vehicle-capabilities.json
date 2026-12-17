@@ -1,0 +1,1826 @@
+{
+  "note": "Verbatim SmartThings standard capability definitions (version 1) and presentations captured read-only on 2026-12-17 from the Advanced web capability endpoints. Public capability metadata only: no account, location or device data. No connected vehicle was available, so device states and command receipts for these capabilities are not captured here. Shared Node catalog / Python vehicle contract.",
+  "definitions": [
+    {
+      "id": "drivingStatus",
+      "version": 1,
+      "status": "live",
+      "name": "Driving Status",
+      "ephemeral": false,
+      "attributes": {
+        "drivingStatus": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "driving",
+                  "notDriving"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleBattery",
+      "version": 1,
+      "status": "live",
+      "name": "Vehicle Battery",
+      "ephemeral": false,
+      "attributes": {
+        "chargingRemainTime": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "PositiveInteger",
+                "type": "integer",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mins"
+                ],
+                "default": "mins"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "chargingDetail": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "VehicleChargingDetail",
+                "type": "string",
+                "enum": [
+                  "noCharging",
+                  "charging",
+                  "veryFastCharging",
+                  "fastCharging",
+                  "v2lDischarge",
+                  "v2lCharging",
+                  "v2lStop",
+                  "v2xDischarge",
+                  "v2xCharging",
+                  "reseveredCharging"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "chargingPlug": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "connected",
+                  "disconnected"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "batteryLevel": {
+          "schema": {
+            "title": "IntegerPercent",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "%"
+                ],
+                "default": "%"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "chargingState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "charging",
+                  "stopped"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": [
+            {
+              "command": "charge",
+              "value": "charging"
+            },
+            {
+              "command": "stop",
+              "value": "stopped"
+            }
+          ]
+        }
+      },
+      "commands": {
+        "charge": {
+          "name": "charge",
+          "arguments": [],
+          "sensitive": false
+        },
+        "stop": {
+          "name": "stop",
+          "arguments": [],
+          "sensitive": false
+        }
+      }
+    },
+    {
+      "id": "vehicleDoorState",
+      "version": 1,
+      "status": "live",
+      "name": "Vehicle Door State",
+      "ephemeral": false,
+      "attributes": {
+        "frontLeftDoor": {
+          "schema": {
+            "title": "VehicleDoorState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "locked"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "rearRightDoor": {
+          "schema": {
+            "title": "VehicleDoorState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "locked"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "rearLeftDoor": {
+          "schema": {
+            "title": "VehicleDoorState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "locked"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "supportedAttributes": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "frontLeftDoor",
+                    "frontRightDoor",
+                    "rearLeftDoor",
+                    "rearRightDoor"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "lockState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "VehicleDoorLockState",
+                "type": "string",
+                "enum": [
+                  "locked",
+                  "unknown",
+                  "unlocked"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": [
+            {
+              "command": "lock",
+              "value": "locked"
+            },
+            {
+              "command": "unlock",
+              "value": "unlocked"
+            }
+          ]
+        },
+        "frontRightDoor": {
+          "schema": {
+            "title": "VehicleDoorState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed",
+                  "locked"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {
+        "unlock": {
+          "name": "unlock",
+          "arguments": [],
+          "sensitive": false
+        },
+        "lock": {
+          "name": "lock",
+          "arguments": [],
+          "sensitive": false
+        }
+      }
+    },
+    {
+      "id": "vehicleEngine",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Engine",
+      "ephemeral": false,
+      "attributes": {
+        "engineState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "running",
+                  "unknown",
+                  "off"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": [
+            {
+              "command": "startEngine",
+              "value": "running"
+            },
+            {
+              "command": "stopEngine",
+              "value": "off"
+            }
+          ]
+        }
+      },
+      "commands": {
+        "startEngine": {
+          "name": "startEngine",
+          "arguments": [],
+          "sensitive": false
+        },
+        "stopEngine": {
+          "name": "stopEngine",
+          "arguments": [],
+          "sensitive": false
+        }
+      }
+    },
+    {
+      "id": "vehicleFuelLevel",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Fuel Level",
+      "ephemeral": false,
+      "attributes": {
+        "fuelLevel": {
+          "schema": {
+            "title": "IntegerPercent",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "%"
+                ],
+                "default": "%"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleHvac",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Hvac",
+      "ephemeral": false,
+      "attributes": {
+        "temperatureRange": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "minimum": {
+                    "title": "TemperatureValue",
+                    "type": "number",
+                    "minimum": -460,
+                    "maximum": 10000
+                  },
+                  "maximum": {
+                    "title": "TemperatureValue",
+                    "type": "number",
+                    "minimum": -460,
+                    "maximum": 10000
+                  },
+                  "step": {
+                    "title": "TemperatureValue",
+                    "type": "number",
+                    "minimum": -460,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "minimum",
+                  "maximum"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "F",
+                  "C"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "unit"
+            ]
+          },
+          "enumCommands": []
+        },
+        "defogState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "on",
+                  "off"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "hvacSpeedRange": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "minimum": {
+                    "type": "integer"
+                  },
+                  "maximum": {
+                    "type": "integer"
+                  },
+                  "step": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "minimum",
+                  "maximum"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "temperature": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "TemperatureValue",
+                "type": "number",
+                "minimum": -460,
+                "maximum": 10000
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "F",
+                  "C"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "unit"
+            ]
+          },
+          "enumCommands": []
+        },
+        "hvacState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "on",
+                  "off"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "hvacSpeed": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleHvacRemoteSwitch",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Hvac Remote Switch",
+      "ephemeral": false,
+      "attributes": {},
+      "commands": {
+        "off": {
+          "name": "off",
+          "arguments": [],
+          "sensitive": false
+        },
+        "on": {
+          "name": "on",
+          "arguments": [
+            {
+              "name": "hvacRemote",
+              "optional": false,
+              "schema": {
+                "title": "HvacRemoteMap",
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ignitionDuration": {
+                    "title": "PositiveInteger",
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "temperature": {
+                    "title": "Temperature",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "title": "TemperatureValue",
+                        "type": "number",
+                        "minimum": -460,
+                        "maximum": 10000
+                      },
+                      "unit": {
+                        "title": "TemperatureUnit",
+                        "type": "string",
+                        "enum": [
+                          "F",
+                          "C"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "unit"
+                    ]
+                  },
+                  "defog": {
+                    "type": "string",
+                    "enum": [
+                      "on",
+                      "off"
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "sensitive": false
+        }
+      }
+    },
+    {
+      "id": "vehicleInformation",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Information",
+      "ephemeral": false,
+      "attributes": {
+        "vehicleColor": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleYear": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleImage": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "URL",
+                "type": "string",
+                "pattern": "^(https?):\\/\\/((?:[a-zA-Z0-9.-]|%[0-9A-F]{2}){3,})(?::(\\d+))?((?:\\/(?:[a-zA-Z0-9-._~!$&'()*+,;=:@]|%[0-9A-F]{2})*)*)(?:\\?((?:[a-zA-Z0-9-._~!$&'()*+,;=:\\/?@]|%[0-9A-F]{2})*))?(?:#((?:[a-zA-Z0-9-._~!$&'()*+,;=:\\/?@]|%[0-9A-F]{2})*))?$"
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleTrim": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehiclePlate": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleModel": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleId": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        },
+        "vehicleMake": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "String",
+                "type": "string",
+                "maxLength": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": []
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleOdometer",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Odometer",
+      "ephemeral": false,
+      "attributes": {
+        "odometerReading": {
+          "schema": {
+            "title": "Distance",
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "PositiveNumber",
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mi",
+                  "km",
+                  "m"
+                ],
+                "default": "km"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "unit"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleRange",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Range",
+      "ephemeral": false,
+      "attributes": {
+        "estimatedRemainingRange": {
+          "schema": {
+            "title": "Distance",
+            "type": "object",
+            "properties": {
+              "value": {
+                "title": "PositiveNumber",
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mi",
+                  "km",
+                  "m"
+                ],
+                "default": "km"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "unit"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleTirePressureMonitor",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Tire Pressure Monitor",
+      "ephemeral": false,
+      "attributes": {
+        "tirePressureState": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warn"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleWarning",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Warning",
+      "ephemeral": false,
+      "attributes": {
+        "fuel": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "tirePressureFrontLeft": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "electricVehicleBattery": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "supportedAttributes": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "title": "VehicleWarning",
+                  "type": "string",
+                  "enum": [
+                    "fuel",
+                    "smartKeyBattery",
+                    "washerFluid",
+                    "brakeFluid",
+                    "engineOil",
+                    "lampWire",
+                    "tirePressureFrontLeft",
+                    "tirePressureFrontRight",
+                    "tirePressureRearLeft",
+                    "tirePressureRearRight",
+                    "electricVehicleBattery",
+                    "auxiliaryBattery"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "lampWire": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "auxiliaryBattery": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "brakeFluid": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "tirePressureFrontRight": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "washerFluid": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "smartKeyBattery": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "engineOil": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "tirePressureRearLeft": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "tirePressureRearRight": {
+          "schema": {
+            "title": "VehicleWarningState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    },
+    {
+      "id": "vehicleWindowState",
+      "version": 1,
+      "status": "proposed",
+      "name": "Vehicle Window State",
+      "ephemeral": false,
+      "attributes": {
+        "frontRightWindow": {
+          "schema": {
+            "title": "VehicleWindowState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "rearRightWindow": {
+          "schema": {
+            "title": "VehicleWindowState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "supportedAttributes": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "frontLeftWindow",
+                    "frontRightWindow",
+                    "rearLeftWindow",
+                    "rearRightWindow"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "frontLeftWindow": {
+          "schema": {
+            "title": "VehicleWindowState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        },
+        "rearLeftWindow": {
+          "schema": {
+            "title": "VehicleWindowState",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value"
+            ]
+          },
+          "enumCommands": []
+        }
+      },
+      "commands": {}
+    }
+  ],
+  "presentations": [
+    {
+      "dashboard": {
+        "states": [
+          {
+            "label": "{{batteryLevel.value}} {{batteryLevel.unit}}"
+          }
+        ],
+        "actions": [
+          {
+            "displayType": "toggleSwitch",
+            "toggleSwitch": {
+              "command": {
+                "on": "charge",
+                "off": "stop"
+              },
+              "state": {
+                "value": "chargingState.value",
+                "on": "charging",
+                "off": "stopped",
+                "valueType": "string"
+              }
+            }
+          }
+        ],
+        "panelItems": []
+      },
+      "detailView": [
+        {
+          "label": "배터리",
+          "displayType": "state",
+          "state": {
+            "label": "{{batteryLevel.value}}",
+            "unit": "batteryLevel.unit"
+          }
+        },
+        {
+          "label": "충전 상태",
+          "displayType": "toggleSwitch",
+          "toggleSwitch": {
+            "command": {
+              "on": "charge",
+              "off": "stop"
+            },
+            "state": {
+              "value": "chargingState.value",
+              "valueType": "string",
+              "on": "charging",
+              "off": "stopped",
+              "alternatives": [
+                {
+                  "key": "charging",
+                  "value": "충전 중",
+                  "type": "active"
+                },
+                {
+                  "key": "stopped",
+                  "value": "중지",
+                  "type": "inactive"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "충전 잔여 시간",
+          "displayType": "state",
+          "state": {
+            "label": "{{chargingRemainTime.value}}",
+            "unit": "chargingRemainTime.unit"
+          }
+        },
+        {
+          "label": "배터리",
+          "displayType": "state",
+          "state": {
+            "label": "{{chargingDetail.value}}",
+            "alternatives": [
+              {
+                "key": "noCharging",
+                "value": "충전 중 아님",
+                "type": "active"
+              },
+              {
+                "key": "charging",
+                "value": "충전 중",
+                "type": "active"
+              },
+              {
+                "key": "veryFastCharging",
+                "value": "초급속 충전",
+                "type": "active"
+              },
+              {
+                "key": "fastCharging",
+                "value": "급속 충전",
+                "type": "active"
+              },
+              {
+                "key": "v2lDischarge",
+                "value": "V2L 방전 중",
+                "type": "active"
+              },
+              {
+                "key": "v2lCharging",
+                "value": "V2L 충전 중",
+                "type": "active"
+              },
+              {
+                "key": "v2lStop",
+                "value": "V2L 정지",
+                "type": "active"
+              },
+              {
+                "key": "v2xDischarge",
+                "value": "V2X 방전 중",
+                "type": "active"
+              },
+              {
+                "key": "v2xCharging",
+                "value": "V2X 충전 중",
+                "type": "active"
+              },
+              {
+                "key": "reseveredCharging",
+                "value": "예약 충전 중",
+                "type": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "충전기 상태",
+          "displayType": "state",
+          "state": {
+            "label": "{{chargingPlug.value}}",
+            "alternatives": [
+              {
+                "key": "connected",
+                "value": "연결됨",
+                "type": "active"
+              },
+              {
+                "key": "disconnected",
+                "value": "연결 안 됨",
+                "type": "active"
+              }
+            ]
+          }
+        }
+      ],
+      "automation": {
+        "conditions": [
+          {
+            "label": "배터리",
+            "displayType": "slider",
+            "slider": {
+              "range": [
+                0.0,
+                100.0
+              ],
+              "unit": "batteryLevel.unit",
+              "value": "batteryLevel.value",
+              "valueType": "integer"
+            }
+          },
+          {
+            "label": "충전 상태",
+            "displayType": "list",
+            "list": {
+              "alternatives": [
+                {
+                  "key": "charging",
+                  "value": "충전 중",
+                  "type": "active"
+                },
+                {
+                  "key": "stopped",
+                  "value": "중지",
+                  "type": "inactive"
+                }
+              ],
+              "value": "chargingState.value",
+              "valueType": "string",
+              "multiSelectable": false
+            }
+          },
+          {
+            "label": "충전 잔여 시간",
+            "displayType": "numberField",
+            "numberField": {
+              "value": "chargingRemainTime.value",
+              "valueType": "integer",
+              "unit": "chargingRemainTime.unit"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "label": "충전 시작",
+            "displayType": "list",
+            "list": {
+              "alternatives": [
+                {
+                  "key": "charge",
+                  "value": "충전 시작",
+                  "type": "active"
+                },
+                {
+                  "key": "stop",
+                  "value": "충전 중지",
+                  "type": "inactive"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "id": "vehicleBattery",
+      "version": 1
+    },
+    {
+      "dashboard": {
+        "states": [
+          {
+            "label": "{{engineState.value}}",
+            "alternatives": [
+              {
+                "key": "starting",
+                "value": "시동 중",
+                "type": "active"
+              },
+              {
+                "key": "running",
+                "value": "동작 중",
+                "type": "active"
+              },
+              {
+                "key": "unknown",
+                "value": "알 수 없음",
+                "type": "inactive"
+              },
+              {
+                "key": "off",
+                "value": "꺼짐",
+                "type": "inactive"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "displayType": "standbyPowerSwitch",
+            "standbyPowerSwitch": {
+              "command": {
+                "on": "startEngine",
+                "off": "stopEngine"
+              },
+              "state": {
+                "value": "engineState.value",
+                "on": "running",
+                "off": "off"
+              }
+            }
+          }
+        ],
+        "panelItems": []
+      },
+      "detailView": [
+        {
+          "label": "시동",
+          "displayType": "standbyPowerSwitch",
+          "standbyPowerSwitch": {
+            "command": {
+              "on": "startEngine",
+              "off": "stopEngine"
+            },
+            "state": {
+              "value": "engineState.value",
+              "on": "running",
+              "off": "off",
+              "label": "{{engineState.value}}",
+              "alternatives": [
+                {
+                  "key": "starting",
+                  "value": "시동 중",
+                  "type": "active"
+                },
+                {
+                  "key": "running",
+                  "value": "동작 중",
+                  "type": "active"
+                },
+                {
+                  "key": "unknown",
+                  "value": "알 수 없음",
+                  "type": "inactive"
+                },
+                {
+                  "key": "off",
+                  "value": "꺼짐",
+                  "type": "inactive"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "automation": {
+        "conditions": [
+          {
+            "label": "시동",
+            "displayType": "list",
+            "list": {
+              "alternatives": [
+                {
+                  "key": "starting",
+                  "value": "시동 중",
+                  "type": "active"
+                },
+                {
+                  "key": "running",
+                  "value": "동작 중",
+                  "type": "active"
+                },
+                {
+                  "key": "unknown",
+                  "value": "알 수 없음",
+                  "type": "inactive"
+                },
+                {
+                  "key": "off",
+                  "value": "꺼짐",
+                  "type": "inactive"
+                }
+              ],
+              "value": "engineState.value",
+              "multiSelectable": false
+            }
+          }
+        ],
+        "actions": [
+          {
+            "label": "시동",
+            "displayType": "list",
+            "list": {
+              "alternatives": [
+                {
+                  "key": "startEngine",
+                  "value": "켜기",
+                  "type": "active"
+                },
+                {
+                  "key": "stopEngine",
+                  "value": "끄기",
+                  "type": "active"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "id": "vehicleEngine",
+      "version": 1
+    },
+    {
+      "detailView": [
+        {
+          "label": "시동 지속 시간(분)",
+          "displayType": "slider",
+          "slider": {
+            "range": [
+              0.0,
+              100.0
+            ],
+            "alternatives": [
+              {
+                "key": "{{ARGUMENT_NAME}}",
+                "value": "hvacRemote.ignitionDuration",
+                "type": "active"
+              }
+            ],
+            "command": "on",
+            "argumentType": "object"
+          }
+        },
+        {
+          "label": "온도",
+          "displayType": "slider",
+          "slider": {
+            "range": [
+              16.0,
+              30.0
+            ],
+            "alternatives": [
+              {
+                "key": "{{ARGUMENT_NAME}}",
+                "value": "hvacRemote.temperature",
+                "type": "active"
+              }
+            ],
+            "command": "on",
+            "argumentType": "object"
+          }
+        },
+        {
+          "label": "앞 유리 성에 제거",
+          "displayType": "list",
+          "list": {
+            "command": {
+              "name": "on",
+              "alternatives": [
+                {
+                  "key": "off",
+                  "value": "끄기",
+                  "type": "inactive"
+                },
+                {
+                  "key": "on",
+                  "value": "켜기",
+                  "type": "inactive"
+                },
+                {
+                  "key": "{{ARGUMENT_NAME}}",
+                  "value": "hvacRemote.defog",
+                  "type": "active"
+                }
+              ],
+              "argumentType": "object"
+            }
+          }
+        },
+        {
+          "label": "공조/시동 끄기",
+          "displayType": "pushButton",
+          "pushButton": {
+            "command": "off"
+          }
+        }
+      ],
+      "automation": {
+        "conditions": [],
+        "actions": [
+          {
+            "label": "공조/시동 켜기",
+            "displayType": "multiArgCommand",
+            "multiArgCommand": {
+              "command": "on",
+              "arguments": [
+                {
+                  "label": "시동 지속 시간(분)",
+                  "displayType": "slider",
+                  "slider": {
+                    "range": [
+                      2.0,
+                      10.0
+                    ],
+                    "name": "hvacRemote.ignitionDuration",
+                    "argumentType": "integer"
+                  }
+                },
+                {
+                  "label": "온도",
+                  "displayType": "slider",
+                  "slider": {
+                    "range": [
+                      16.0,
+                      30.0
+                    ],
+                    "name": "hvacRemote.temperature.value",
+                    "argumentType": "number"
+                  }
+                },
+                {
+                  "label": "온도 단위",
+                  "displayType": "list",
+                  "list": {
+                    "alternatives": [
+                      {
+                        "key": "C",
+                        "value": "°C",
+                        "type": "active"
+                      },
+                      {
+                        "key": "F",
+                        "value": "°F",
+                        "type": "active"
+                      }
+                    ],
+                    "name": "hvacRemote.temperature.unit",
+                    "argumentType": "string"
+                  }
+                },
+                {
+                  "label": "앞 유리 성에 제거",
+                  "displayType": "list",
+                  "list": {
+                    "alternatives": [
+                      {
+                        "key": "off",
+                        "value": "끄기",
+                        "type": "inactive"
+                      },
+                      {
+                        "key": "on",
+                        "value": "켜기",
+                        "type": "active"
+                      }
+                    ],
+                    "name": "hvacRemote.defog",
+                    "argumentType": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": "공조/시동 끄기",
+            "displayType": "list",
+            "list": {
+              "alternatives": [
+                {
+                  "key": "off",
+                  "value": "공조/시동 끄기",
+                  "type": "inactive"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "id": "vehicleHvacRemoteSwitch",
+      "version": 1
+    }
+  ]
+}

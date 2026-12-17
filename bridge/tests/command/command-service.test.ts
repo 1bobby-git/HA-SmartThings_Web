@@ -4625,3 +4625,101 @@ function capture(direction: "sent" | "received", text: string): SanitizedCapture
     payloadHash: `${direction}:${text}`
   };
 }
+
+describe("connected vehicle commands", () => {
+  const hvacSchema = {
+    type: "object", additionalProperties: false, required: [],
+    properties: {
+      ignitionDuration: { type: "integer", minimum: 0, maximum: 100 },
+      temperature: { type: "object", additionalProperties: false, required: ["value", "unit"], properties: {
+        value: { type: "number", minimum: -460, maximum: 10000 }, unit: { type: "string", enum: ["F", "C"] } } },
+      defog: { type: "string", enum: ["on", "off"] }
+    }
+  } as import("../../src/advanced/types.js").AdvancedCapabilitySchema;
+
+  function vehicleService(store: DeviceStore) {
+    const executeDeviceAction = vi.fn(async () => ({
+      state: "ACCEPTED" as const, transport: "advanced" as const, acceptedAtMs: Date.now()
+    }));
+    const resync = vi.fn(async () => undefined);
+    return { executeDeviceAction, resync, service: new SafeCommandService({
+      devices: store, status: connectedStatus(), executor: { executeDeviceAction }, timeoutMs: 20, resync
+    }) };
+  }
+
+  test("dispatches startEngine once as receipt-only, bounded by the 60 s timeout", async () => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_engine", "startEngine", {
+      capabilityRole: "vehicleengine", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction, resync } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_engine", command: "startEngine", arguments: [],
+      clientRequestId: "request_vehicle_start", requireAdvanced: true, timeout: 60
+    })).resolves.toMatchObject({ status: "accepted_unconfirmed", confirmation: "accepted_receipt" });
+    expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      command: "startEngine", arguments: [], requireAdvanced: true, timeoutMs: 60_000
+    }));
+    expect(resync).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test("accepts the HVAC remote object for the vehicle on command", async () => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_hvac", "on", {
+      capabilityRole: "vehiclehvacremoteswitch", confirmation: "accepted_receipt",
+      arguments: [{ name: "hvacRemote", required: true, sensitive: false, schema: hvacSchema }]
+    })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    const hvac = { ignitionDuration: 10, temperature: { value: 22, unit: "C" }, defog: "off" };
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_hvac", command: "on", arguments: [hvac],
+      clientRequestId: "request_vehicle_hvac", requireAdvanced: true, timeout: 60
+    })).resolves.toMatchObject({ status: "accepted_unconfirmed" });
+    expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      command: "on", arguments: [hvac], timeoutMs: 60_000
+    }));
+    store.close();
+  });
+
+  test.each([
+    { ignitionDuration: 2.5 }, { temperature: { value: 22 } }, { defog: "auto" }, { seatHeat: "on" }
+  ])("rejects HVAC remote %j before dispatch", async (hvac) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_hvac", "on", {
+      capabilityRole: "vehiclehvacremoteswitch", confirmation: "accepted_receipt",
+      arguments: [{ name: "hvacRemote", required: true, sensitive: false, schema: hvacSchema }]
+    })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_hvac", command: "on", arguments: [hvac],
+      clientRequestId: "request_vehicle_hvac_invalid", requireAdvanced: true
+    })).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test("still rejects arguments on a plain switch on without requireAdvanced", async () => {
+    const store = readyDeviceStore();
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001",
+      command: "on", arguments: [{ defog: "on" }], clientRequestId: "request_plain_on_args"
+    })).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test.each(["lock", "unlock"])("does not dispatch a vehicle door %s that the catalog never published", async (command) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_engine", "startEngine", {
+      capabilityRole: "vehicleengine", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_door", command, arguments: [],
+      clientRequestId: `request_vehicle_${command}`, requireAdvanced: true
+    })).rejects.toMatchObject({ code: expect.stringMatching(/unsupported_command|dangerous_command/u) });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+});

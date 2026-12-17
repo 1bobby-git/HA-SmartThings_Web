@@ -37,6 +37,7 @@ from .models import (
     signal_metrics_native_value,
     web_state_label,
 )
+from .vehicle import VehicleSensor, vehicle_sensor_for_state, vehicle_state_hidden_from_sensor
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,8 @@ async def async_setup_entry(
             for state in device.states.values():
                 if not state_has_entity_value(state):
                     continue
+                if vehicle_state_hidden_from_sensor(state):
+                    continue
                 if not sensor_state_allowed(
                     state.attribute,
                     firmware=state.key in firmware_keys,
@@ -234,7 +237,8 @@ async def async_setup_entry(
                     primary_domain=sensor_state_owned_by_primary_domain(device, state),
                 ):
                     continue
-                description = SENSOR_STATES.get(state.attribute) or SensorDescription(
+                vehicle = vehicle_sensor_for_state(state)
+                description = (_vehicle_description(vehicle) if vehicle else None) or SENSOR_STATES.get(state.attribute) or SensorDescription(
                     _attribute_name(state.attribute),
                     state_class=None,
                     entity_category=EntityCategory.DIAGNOSTIC,
@@ -345,6 +349,7 @@ class SmartThingsWebSensor(SmartThingsWebEntity, SensorEntity):
                 "F": "°F",
                 "sec": "s",
                 "Sec": "s",
+                "mins": "min",
                 "Î¼g/m^3": "µg/m³",
                 "µg/m^3": "µg/m³",
             }.get(state.unit, state.unit)
@@ -354,3 +359,15 @@ class SmartThingsWebSensor(SmartThingsWebEntity, SensorEntity):
 def _attribute_name(attribute: str) -> str:
     """Turn normalized camelCase attributes into readable entity names."""
     return re.sub(r"(?<!^)(?=[A-Z])", " ", attribute).replace("_", " ").strip().title()
+
+
+def _vehicle_description(vehicle: VehicleSensor) -> SensorDescription:
+    """Map a connected-vehicle state onto a regular sensor description."""
+    return SensorDescription(
+        vehicle.translation_key.replace("_", " ").capitalize(),
+        vehicle.translation_key,
+        SensorDeviceClass(vehicle.device_class) if vehicle.device_class else None,
+        SensorStateClass(vehicle.state_class) if vehicle.state_class else None,
+        vehicle.default_unit,
+        EntityCategory.DIAGNOSTIC if vehicle.diagnostic else None,
+    )

@@ -23,6 +23,13 @@ from .models import (
     switch_name_overrides,
     toggle_control_for_state,
 )
+from .vehicle import (
+    VEHICLE_COMMAND_TIMEOUT,
+    VehicleToggle,
+    vehicle_command,
+    vehicle_toggle_for_state,
+    vehicle_toggle_is_on,
+)
 
 
 async def async_setup_entry(
@@ -42,6 +49,13 @@ async def async_setup_entry(
             name_overrides = switch_name_overrides(device)
             for state in device.states.values():
                 unique_id = "_".join((device.device_id, *state.key))
+                vehicle_toggle = vehicle_toggle_for_state(device, state)
+                if vehicle_toggle is not None:
+                    # The vehicle capability owns this state; never add a generic toggle too.
+                    if unique_id not in known:
+                        known.add(unique_id)
+                        entities.append(SmartThingsWebVehicleSwitch(runtime, device, state, vehicle_toggle))
+                    continue
                 control = toggle_control_for_state(device, state)
                 primary_switch = control_kind(device, state) == "switch"
                 generic_toggle = (
@@ -234,3 +248,69 @@ class SmartThingsWebSwitch(SmartThingsWebEntity, SwitchEntity):
         else:
             self._pending_waits_for_observation(self.bridge_state)
         self._write_pending_state()
+
+
+class SmartThingsWebVehicleSwitch(SmartThingsWebEntity, SwitchEntity):
+    """Engine or charging of a connected vehicle; shows only what the car reports."""
+
+    def __init__(
+        self,
+        runtime: SmartThingsWebRuntime,
+        device: BridgeDevice,
+        state: BridgeState,
+        toggle: VehicleToggle,
+    ) -> None:
+        self.toggle = toggle
+        super().__init__(runtime, device, state, None)
+        self._attr_translation_key = toggle.translation_key
+
+    @property
+    def available(self) -> bool:
+        device = self.bridge_device
+        state = device.states.get(self.state_key) if device is not None else None
+        return (
+            super().available
+            and state is not None
+            and vehicle_toggle_for_state(device, state) == self.toggle
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """A car command is acknowledged, not confirmed: never assume the new state."""
+        state = self.bridge_state
+        return vehicle_toggle_is_on(self.toggle, state.value) if state is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        state = self.bridge_state
+        return {"smartthings_raw_value": state.value} if state is not None else {}
+
+    async def async_turn_on(self, **kwargs: object) -> None:
+        await self._async_command(self.toggle.on_command)
+
+    async def async_turn_off(self, **kwargs: object) -> None:
+        await self._async_command(self.toggle.off_command)
+
+    async def _async_command(self, command: str) -> None:
+        device = self.bridge_device
+        descriptor = (
+            vehicle_command(device, self.toggle.role, command, self.state_key[0], self.state_key[1])
+            if device is not None
+            else None
+        )
+        if descriptor is None:
+            raise HomeAssistantError("SmartThings Web vehicle command is unavailable")
+        try:
+            await self.runtime.client.async_execute_command(
+                target_type="device",
+                target_id=self.device_id,
+                component=descriptor.component,
+                capability=descriptor.capability,
+                command=descriptor.command,
+                arguments=[],
+                require_advanced=True,
+                confirm=False,
+                timeout=VEHICLE_COMMAND_TIMEOUT,
+            )
+        except BridgeClientError as err:
+            raise HomeAssistantError(bridge_error_message("vehicle command", err)) from err

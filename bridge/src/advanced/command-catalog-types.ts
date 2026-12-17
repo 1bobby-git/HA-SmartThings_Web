@@ -1,6 +1,20 @@
 import type { AdvancedCapabilityArgumentDefinition } from "./types.js";
 
-export type AdvancedCommandCapabilityRole = "speechsynthesis";
+export const ADVANCED_COMMAND_CAPABILITY_ROLES = [
+  "speechsynthesis",
+  "vehiclebattery",
+  "vehicledoorstate",
+  "vehicleengine",
+  "vehiclehvacremoteswitch"
+] as const;
+
+export type AdvancedCommandCapabilityRole = typeof ADVANCED_COMMAND_CAPABILITY_ROLES[number];
+
+const COMMAND_CAPABILITY_ROLE_SET: ReadonlySet<string> = new Set(ADVANCED_COMMAND_CAPABILITY_ROLES);
+
+export function isAdvancedCommandCapabilityRole(value: unknown): value is AdvancedCommandCapabilityRole {
+  return typeof value === "string" && COMMAND_CAPABILITY_ROLE_SET.has(value);
+}
 
 export interface AdvancedCommandDescriptor {
   component: string;

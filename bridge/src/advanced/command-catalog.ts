@@ -1,4 +1,5 @@
 import { parseColorArgumentSchema } from "./color-argument.js";
+import { parseHvacRemoteArgumentSchema } from "./hvac-remote-argument.js";
 import {
   CapabilityDefinitionCache,
   CapabilityValidationError,
@@ -46,6 +47,17 @@ interface DefinitionResult {
 const DEFAULT_CONCURRENCY = 4;
 const STATELESS_COMMAND_PATTERN =
   /^(?:speak|refresh|press|push|momentary|ping|beep|identify|refresh[A-Z].*)$/u;
+// Connected-car commands run cloud-to-cloud: the receipt arrives first and the
+// state (engineState starting -> running, chargingState, ...) follows seconds to
+// minutes later as a pushed event. Never wait for that state inside one request.
+// Keyed by the raw capability id so generic names (on, off, stop) stay unaffected.
+const RECEIPT_ONLY_CAPABILITIES = new Set([
+  "vehicleBattery",
+  "vehicleDoorState",
+  "vehicleEngine",
+  "vehicleHvacRemoteSwitch"
+]);
+type ObjectArgumentContract = "color" | "hvacRemote";
 const PUBLIC_SCHEMA_KEYS = new Set(["type", "enum", "minimum", "maximum", "minLength", "maxLength"]);
 // Descriptive JSON Schema annotations never change the accepted argument values.
 // Drop them before publishing the catalog; do not forward arbitrary descriptive text.
@@ -169,7 +181,7 @@ function commandDefinitions(definition: AdvancedCapabilityDefinition): {
       invalid.push(name);
       continue;
     }
-    const parsedArguments = parseArguments(rawArguments, name === "setColor");
+    const parsedArguments = parseArguments(rawArguments, objectArgumentContract(definition.id, name));
     if (!parsedArguments) {
       invalid.push(name);
       continue;
@@ -179,13 +191,29 @@ function commandDefinitions(definition: AdvancedCapabilityDefinition): {
   return { valid, invalid };
 }
 
-function parseArguments(values: unknown[], allowColor = false): AdvancedCapabilityCommandDefinition["arguments"] | undefined {
+function objectArgumentContract(capabilityId: string, command: string): ObjectArgumentContract | undefined {
+  if (command === "setColor") return "color";
+  if (capabilityId === "vehicleHvacRemoteSwitch" && command === "on") return "hvacRemote";
+  return undefined;
+}
+
+function parseArguments(
+  values: unknown[],
+  contract?: ObjectArgumentContract
+): AdvancedCapabilityCommandDefinition["arguments"] | undefined {
   const parsed: AdvancedCapabilityCommandDefinition["arguments"] = [];
   for (const value of values) {
     if (!isRecord(value)) return undefined;
     const name = typeof value.name === "string" ? value.name : undefined;
-    const schema = isRecord(value.schema) ? (allowColor && values.length === 1 && value.schema.type === "object"
-      ? parseColorArgumentSchema(value.schema) : parseSchema(value.schema)) : undefined;
+    const objectArgument = contract !== undefined && values.length === 1 && isRecord(value.schema) &&
+      value.schema.type === "object";
+    const schema = isRecord(value.schema)
+      ? objectArgument
+        ? contract === "color"
+          ? parseColorArgumentSchema(value.schema)
+          : parseHvacRemoteArgumentSchema(value.schema)
+        : parseSchema(value.schema)
+      : undefined;
     if (!name || !safeToken(name) || !schema) return undefined;
     parsed.push({
       name,
@@ -286,7 +314,10 @@ function descriptorFor(
       schema: cloneSchema(argument.schema)
     })),
     transport: "advanced",
-    confirmation: STATELESS_COMMAND_PATTERN.test(command.name) ? "accepted_receipt" : "state",
+    confirmation:
+      STATELESS_COMMAND_PATTERN.test(command.name) || RECEIPT_ONLY_CAPABILITIES.has(binding.rawCapability)
+        ? "accepted_receipt"
+        : "state",
     label: command.name || binding.capability,
     labelSource: "capability"
   };
@@ -296,7 +327,7 @@ function cloneSchema(
   schema: AdvancedCapabilityCommandDefinition["arguments"][number]["schema"]
 ): AdvancedCapabilityCommandDefinition["arguments"][number]["schema"] {
   // Only already-validated public schemas reach this serializer. Keep the
-  // bounded setColor property contract and isolate nested callers.
+  // bounded setColor/hvacRemote property contracts and isolate nested callers.
   return structuredClone(schema);
 }
 

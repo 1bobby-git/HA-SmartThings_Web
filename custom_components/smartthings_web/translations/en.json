@@ -60,6 +60,21 @@
   },
   "entity": {
     "sensor": {
+      "vehicle_battery_level": { "name": "Vehicle battery" },
+      "vehicle_charging_remain_time": { "name": "Charging time remaining" },
+      "vehicle_charging_detail": { "name": "Charging detail" },
+      "vehicle_charging_state": { "name": "Charging state" },
+      "vehicle_engine_state": { "name": "Engine state" },
+      "vehicle_fuel_level": { "name": "Fuel level" },
+      "vehicle_odometer": { "name": "Odometer" },
+      "vehicle_range": { "name": "Remaining range" },
+      "vehicle_cabin_temperature": { "name": "Cabin temperature" },
+      "vehicle_hvac_speed": { "name": "Fan speed" },
+      "vehicle_make": { "name": "Make" },
+      "vehicle_model": { "name": "Model" },
+      "vehicle_trim": { "name": "Trim" },
+      "vehicle_year": { "name": "Year" },
+      "vehicle_color": { "name": "Color" },
       "temperature": { "name": "Temperature" },
       "humidity": { "name": "Humidity" },
       "battery": { "name": "Battery" },
@@ -98,6 +113,32 @@
       "value": { "name": "Value" }
     },
     "binary_sensor": {
+      "vehicle_front_left_door": { "name": "Front left door" },
+      "vehicle_front_right_door": { "name": "Front right door" },
+      "vehicle_rear_left_door": { "name": "Rear left door" },
+      "vehicle_rear_right_door": { "name": "Rear right door" },
+      "vehicle_lock_state": { "name": "Vehicle lock" },
+      "vehicle_front_left_window": { "name": "Front left window" },
+      "vehicle_front_right_window": { "name": "Front right window" },
+      "vehicle_rear_left_window": { "name": "Rear left window" },
+      "vehicle_rear_right_window": { "name": "Rear right window" },
+      "vehicle_warning_auxiliary_battery": { "name": "Auxiliary battery warning" },
+      "vehicle_warning_brake_fluid": { "name": "Brake fluid warning" },
+      "vehicle_warning_electric_vehicle_battery": { "name": "EV battery warning" },
+      "vehicle_warning_engine_oil": { "name": "Engine oil warning" },
+      "vehicle_warning_fuel": { "name": "Low fuel warning" },
+      "vehicle_warning_lamp_wire": { "name": "Lamp wire warning" },
+      "vehicle_warning_smart_key_battery": { "name": "Smart key battery warning" },
+      "vehicle_warning_tire_pressure_front_left": { "name": "Tire pressure front left" },
+      "vehicle_warning_tire_pressure_front_right": { "name": "Tire pressure front right" },
+      "vehicle_warning_tire_pressure_rear_left": { "name": "Tire pressure rear left" },
+      "vehicle_warning_tire_pressure_rear_right": { "name": "Tire pressure rear right" },
+      "vehicle_warning_washer_fluid": { "name": "Washer fluid warning" },
+      "vehicle_tire_pressure": { "name": "Tire pressure" },
+      "vehicle_driving": { "name": "Driving" },
+      "vehicle_charging_plug": { "name": "Charging plug" },
+      "vehicle_hvac": { "name": "Climate" },
+      "vehicle_defog": { "name": "Defog" },
       "acceleration": { "name": "Acceleration" },
       "contact": { "name": "Contact" },
       "door": { "name": "Door" },
@@ -112,7 +153,13 @@
       "smoke": { "name": "Smoke" },
       "carbon_monoxide": { "name": "Carbon monoxide" }
     },
+    "switch": {
+      "vehicle_engine": { "name": "Engine" },
+      "vehicle_charging": { "name": "Charging" }
+    },
     "button": {
+      "vehicle_hvac_remote_on": { "name": "Start climate" },
+      "vehicle_hvac_remote_off": { "name": "Stop climate" },
       "refresh": { "name": "Refresh" }
     },
     "update": {

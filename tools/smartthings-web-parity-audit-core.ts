@@ -1,8 +1,9 @@
 import { safeAdvancedCommandReason } from "../bridge/src/advanced/safe-command-policy.js";
-import type {
-  AdvancedCommandCapabilityRole,
-  AdvancedCommandDescriptor,
-  AdvancedCommandOmission
+import {
+  isAdvancedCommandCapabilityRole,
+  type AdvancedCommandCapabilityRole,
+  type AdvancedCommandDescriptor,
+  type AdvancedCommandOmission
 } from "../bridge/src/advanced/command-catalog-types.js";
 
 const MAX_DEVICES = 5_000;
@@ -27,7 +28,6 @@ const NON_FAILING_OMISSION_REASONS = new Set<AdvancedCommandOmission["reason"]>(
   "sensitive_argument",
   "schema_invalid"
 ]);
-const SAFE_COMMAND_CAPABILITY_ROLES = new Set(["speechsynthesis"]);
 
 export interface WebParityInventory {
   devices: WebParityDevice[];
@@ -334,8 +334,8 @@ function parseAdvancedCommands(value: unknown): AdvancedCommandDescriptor[] {
 
 function parseCommandCapabilityRole(value: unknown): AdvancedCommandCapabilityRole {
   const role = parseSafeString(value).trim().toLowerCase();
-  if (!SAFE_COMMAND_CAPABILITY_ROLES.has(role)) invalid();
-  return role as AdvancedCommandCapabilityRole;
+  if (!isAdvancedCommandCapabilityRole(role)) invalid();
+  return role;
 }
 
 function parseArgument(value: unknown): AdvancedCommandDescriptor["arguments"][number] {

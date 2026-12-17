@@ -23,6 +23,12 @@ from .const import (
     SERVICE_REFRESH_DEVICE,
     SERVICE_RELOAD_INVENTORY,
     SERVICE_SPEAK,
+    SERVICE_VEHICLE_HVAC_START,
+)
+from .vehicle import (
+    HVAC_ROLE,
+    build_hvac_remote_argument,
+    vehicle_hvac_commands,
 )
 
 
@@ -124,6 +130,19 @@ SPEAK_SCHEMA = vol.Schema(
     },
     extra=vol.PREVENT_EXTRA,
 )
+VEHICLE_HVAC_START_SCHEMA = vol.Schema(
+    {
+        vol.Required("device_id"): _DEVICE_TARGET,
+        vol.Optional("duration"): vol.All(int, vol.Range(min=0, max=100)),
+        vol.Optional("temperature"): vol.All(vol.Coerce(float), vol.Range(min=-460, max=10000)),
+        vol.Optional("temperature_unit", default="C"): vol.In(["C", "F"]),
+        vol.Optional("defog"): vol.In(["on", "off"]),
+        vol.Optional("timeout", default=60): vol.All(
+            int, lambda value: value if 1 <= value <= 120 else vol.Invalid("timeout")
+        ),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
 EMPTY_SCHEMA = vol.Schema({}, extra=vol.PREVENT_EXTRA)
 
 
@@ -150,6 +169,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 SERVICE_SPEAK,
                 async_handle_speak,
                 SPEAK_SCHEMA,
+            ),
+            (
+                SERVICE_VEHICLE_HVAC_START,
+                async_handle_vehicle_hvac_start,
+                VEHICLE_HVAC_START_SCHEMA,
             ),
             (
                 SERVICE_RELOAD_INVENTORY,
@@ -272,6 +296,39 @@ async def async_handle_speak(hass: HomeAssistant, call: ServiceCall) -> None:
         capability=descriptor.capability,
         command=descriptor.command,
         arguments=[data["phrase"]],
+        require_advanced=True,
+        confirm=False,
+        timeout=data["timeout"],
+    )
+
+
+async def async_handle_vehicle_hvac_start(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Start a connected vehicle's remote climate with only the fields the car publishes."""
+    data: dict[str, Any] = dict(call.data)
+    device_id = _bridge_alias_for_device(hass, data["device_id"])
+    runtime = _runtime_for_device(hass, device_id)
+    if runtime is None:
+        _raise_device_not_found()
+    device = runtime.inventory.devices.get(device_id)
+    descriptor = vehicle_hvac_commands(device).get("on") if device is not None else None
+    if descriptor is None or descriptor.capability_role != HVAC_ROLE:
+        _raise_service_error("command_control_not_found")
+    argument = build_hvac_remote_argument(
+        descriptor.arguments[0].schema,
+        duration=data.get("duration"),
+        temperature=data.get("temperature"),
+        temperature_unit=data.get("temperature_unit", "C"),
+        defog=data.get("defog"),
+    )
+    if argument is None:
+        _raise_service_error("invalid_arguments")
+    await runtime.client.async_execute_command(
+        target_type="device",
+        target_id=device_id,
+        component=descriptor.component,
+        capability=descriptor.capability,
+        command=descriptor.command,
+        arguments=[argument],
         require_advanced=True,
         confirm=False,
         timeout=data["timeout"],

@@ -21,6 +21,12 @@ from .models import (
     refresh_controls,
     safe_observed_control,
 )
+from .vehicle import (
+    HVAC_ROLE,
+    VEHICLE_COMMAND_TIMEOUT,
+    build_hvac_remote_argument,
+    vehicle_hvac_commands,
+)
 
 
 async def async_setup_entry(
@@ -50,6 +56,11 @@ async def async_setup_entry(
                         continue
                     known.add(unique_id)
                     entities.append(SmartThingsWebButton(runtime, device, control))
+            for kind in vehicle_hvac_commands(device):
+                unique_id = f"{device.device_id}_{vehicle_hvac_button_suffix(kind)}"
+                if unique_id not in known:
+                    known.add(unique_id)
+                    entities.append(SmartThingsWebVehicleHvacButton(runtime, device, kind))
             for command in catalog_commands(device, "button"):
                 unique_id = f"{device.device_id}_{command_suffix('button', command)}"
                 if unique_id not in known:
@@ -166,3 +177,48 @@ class SmartThingsWebCommandButton(CatalogCommandEntityMixin, SmartThingsWebDevic
 
     async def async_press(self) -> None:
         await self._async_send([])
+
+
+def vehicle_hvac_button_suffix(kind: str) -> str:
+    """Stable unique-id suffix of the remote HVAC buttons."""
+    return f"vehicle_hvac_remote_{kind}"
+
+
+class SmartThingsWebVehicleHvacButton(SmartThingsWebDeviceEntity, ButtonEntity):
+    """Remote climate start (with safe defaults) or stop of a connected vehicle."""
+
+    def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice, kind: str) -> None:
+        self.kind = kind
+        super().__init__(runtime, device, vehicle_hvac_button_suffix(kind), None)
+        self._attr_translation_key = f"vehicle_hvac_remote_{kind}"
+
+    @property
+    def available(self) -> bool:
+        device = self.bridge_device
+        return super().available and device is not None and self.kind in vehicle_hvac_commands(device)
+
+    async def async_press(self) -> None:
+        device = self.bridge_device
+        descriptor = vehicle_hvac_commands(device).get(self.kind) if device is not None else None
+        if descriptor is None or descriptor.capability_role != HVAC_ROLE:
+            raise HomeAssistantError("SmartThings Web vehicle climate command is unavailable")
+        arguments: list[object] = []
+        if self.kind == "on":
+            argument = build_hvac_remote_argument(descriptor.arguments[0].schema, defaults=True)
+            if argument is None:
+                raise HomeAssistantError("SmartThings Web vehicle climate settings are not supported")
+            arguments = [argument]
+        try:
+            await self.runtime.client.async_execute_command(
+                target_type="device",
+                target_id=self.device_id,
+                component=descriptor.component,
+                capability=descriptor.capability,
+                command=descriptor.command,
+                arguments=arguments,
+                require_advanced=True,
+                confirm=False,
+                timeout=VEHICLE_COMMAND_TIMEOUT,
+            )
+        except BridgeClientError as err:
+            raise HomeAssistantError(bridge_error_message("vehicle climate command", err)) from err

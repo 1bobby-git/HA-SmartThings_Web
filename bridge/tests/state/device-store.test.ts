@@ -3599,6 +3599,59 @@ describe("DeviceStore", () => {
     }
   });
 
+  test("persists vehicle command roles and the bounded HVAC remote schema across restart", () => {
+    const root = mkdtempSync(join(tmpdir(), "stw-device-store-vehicle-"));
+    const hvacSchema = {
+      type: "object", additionalProperties: false, required: [],
+      properties: {
+        ignitionDuration: { type: "integer", minimum: 0, maximum: 100 },
+        temperature: { type: "object", additionalProperties: false, required: ["value", "unit"], properties: {
+          value: { type: "number", minimum: -460, maximum: 10000 }, unit: { type: "string", enum: ["F", "C"] } } },
+        defog: { type: "string", enum: ["on", "off"] }
+      }
+    };
+    try {
+      const sqlitePath = join(root, "bridge.sqlite");
+      const first = new DeviceStore({ sqlitePath });
+      observeSnapshotState(first, {
+        componentId: "identifier_component_main",
+        capabilityId: "identifier_vehicle_hvac",
+        attributeName: "hvacState",
+        value: "off",
+        timestamp: "2026-12-17T00:00:00.000Z"
+      });
+      first.observeAdvancedCommandCatalog("dev_001", [
+        {
+          ...advancedDescriptor("identifier_component_main", "identifier_vehicle_hvac", "on", "On", [
+            { name: "hvacRemote", required: true, sensitive: false, schema: hvacSchema as never }
+          ]),
+          confirmation: "accepted_receipt",
+          capabilityRole: "vehiclehvacremoteswitch"
+        },
+        {
+          ...advancedDescriptor("identifier_component_main", "identifier_vehicle_engine", "startEngine", "Start", []),
+          confirmation: "accepted_receipt",
+          capabilityRole: "vehicleengine"
+        }
+      ], []);
+      first.close();
+
+      const restored = new DeviceStore({ sqlitePath });
+      const commands = restored.snapshot().devices[0]?.advancedCommands ?? [];
+      expect(commands.map((command) => `${command.capabilityRole}:${command.command}`).sort()).toEqual([
+        "vehicleengine:startEngine", "vehiclehvacremoteswitch:on"
+      ]);
+      expect(commands.find((command) => command.command === "on")?.arguments[0]?.schema).toEqual(hvacSchema);
+      restored.close();
+    } finally {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch {
+        // Windows may release node:sqlite file handles after the assertion completes.
+      }
+    }
+  });
+
   test("rejects malformed persisted Advanced catalog data without losing old inventories", () => {
     const root = mkdtempSync(join(tmpdir(), "stw-device-store-catalog-bad-"));
     try {

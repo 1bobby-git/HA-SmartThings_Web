@@ -7,11 +7,13 @@ import {
   EventDeduplicator,
   extractDeviceEventIdentity
 } from "../inspector/event-deduplicator.js";
-import type {
-  AdvancedCommandCapabilityRole,
-  AdvancedCommandDescriptor,
-  AdvancedCommandOmission
+import {
+  isAdvancedCommandCapabilityRole,
+  type AdvancedCommandCapabilityRole,
+  type AdvancedCommandDescriptor,
+  type AdvancedCommandOmission
 } from "../advanced/command-catalog-types.js";
+import { parseHvacRemoteArgumentSchema } from "../advanced/hvac-remote-argument.js";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -161,7 +163,6 @@ export interface BridgeAdvancedCommandCatalogUpdate {
 type Listener = (event: BridgeDeviceStoreEvent) => void;
 type StateTokenNormalizer = (value: string) => string;
 type IdentifierRoleResolver = (alias: string) => string | undefined;
-const SAFE_ADVANCED_COMMAND_CAPABILITY_ROLES = new Set(["speechsynthesis"]);
 type AdvancedAliasKind = "device" | "location" | "identifier";
 type AdvancedAliasNormalizer = (kind: AdvancedAliasKind, value: string) => string;
 type AdvancedDeviceSnapshotOptions = {
@@ -2744,7 +2745,9 @@ function parseAdvancedArguments(
 function parseAdvancedSchema(value: unknown): AdvancedCommandDescriptor["arguments"][number]["schema"] | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
-  if (record.type === "object" && "properties" in record) return parseColorArgumentSchema(record);
+  if (record.type === "object" && "properties" in record) {
+    return parseColorArgumentSchema(record) ?? parseHvacRemoteArgumentSchema(record);
+  }
   if (!Object.keys(record).every((key) => ADVANCED_COMMAND_SCHEMA_KEYS.has(key))) return undefined;
   const copy = jsonValue(record);
   const copyRecord = asRecord(copy);
@@ -3168,9 +3171,7 @@ function safeRole(value: unknown): string | undefined {
 
 function safeAdvancedCommandCapabilityRole(value: unknown): AdvancedCommandCapabilityRole | undefined {
   const text = readString(value)?.trim().toLowerCase();
-  return text && SAFE_ADVANCED_COMMAND_CAPABILITY_ROLES.has(text)
-    ? text as AdvancedCommandCapabilityRole
-    : undefined;
+  return isAdvancedCommandCapabilityRole(text) ? text : undefined;
 }
 
 function safeToken(value: string | null): value is string {

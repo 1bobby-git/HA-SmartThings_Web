@@ -23,6 +23,7 @@ from .models import (
     people_count_value,
     web_state_label,
 )
+from .vehicle import vehicle_binary_for_state
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class BinaryDescription:
     on_value: str
     device_class: BinarySensorDeviceClass | None
     entity_category: EntityCategory | None = None
+    # When set, a value outside these (such as "unknown") reads as unknown, not off.
+    known_values: frozenset[str] = frozenset()
 
 
 BINARY_STATES = {
@@ -201,6 +204,10 @@ class SmartThingsWebBinarySensor(SmartThingsWebEntity, BinarySensorEntity):
             return None
         if state.attribute == "occupancy":
             return occupancy_value(state.value)
+        if self.description.known_values:
+            if str(state.value) not in self.description.known_values:
+                return None
+            return str(state.value) == self.description.on_value
         return str(state.value).lower() == self.description.on_value.lower()
 
 
@@ -261,6 +268,17 @@ def _binary_sensor_candidates(
     """Return pushed binary states, including read-only appliance power."""
     candidates: list[tuple[BridgeState, BinaryDescription]] = []
     for state in device.states.values():
+        vehicle = vehicle_binary_for_state(state)
+        if vehicle is not None:
+            candidates.append((state, BinaryDescription(
+                vehicle.translation_key.replace("_", " ").capitalize(),
+                vehicle.translation_key,
+                vehicle.on_value,
+                BinarySensorDeviceClass(vehicle.device_class) if vehicle.device_class else None,
+                EntityCategory.DIAGNOSTIC if vehicle.diagnostic else None,
+                vehicle.known_values,
+            )))
+            continue
         description = BINARY_STATES.get(state.attribute)
         if state.attribute == "switch" and not is_readonly_appliance_switch(device):
             description = None

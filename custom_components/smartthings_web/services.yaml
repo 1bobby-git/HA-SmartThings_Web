@@ -86,6 +86,57 @@ speak:
           max: 120
           unit_of_measurement: s
 
+vehicle_hvac_start:
+  name: Start vehicle climate
+  description: >-
+    Start a connected vehicle's remote climate (vehicleHvacRemoteSwitch.on). Only fields
+    the car publishes are sent; fields left empty are omitted. The car acknowledges the
+    request; check its climate state afterwards.
+  fields:
+    device_id:
+      name: Vehicle
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    duration:
+      name: Duration
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: min
+    temperature:
+      name: Temperature
+      selector:
+        number:
+          min: 16
+          max: 90
+          step: 0.5
+    temperature_unit:
+      name: Temperature unit
+      default: C
+      selector:
+        select:
+          options:
+            - C
+            - F
+    defog:
+      name: Defog
+      selector:
+        select:
+          options:
+            - "on"
+            - "off"
+    timeout:
+      name: Acknowledgement timeout
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
+
 reload_inventory:
   name: Reload inventory
   description: Run one coalesced Advanced inventory reconciliation.

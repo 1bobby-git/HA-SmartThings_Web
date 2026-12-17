@@ -62,6 +62,21 @@
   },
   "entity": {
     "sensor": {
+      "vehicle_battery_level": { "name": "배터리" },
+      "vehicle_charging_remain_time": { "name": "충전 잔여 시간" },
+      "vehicle_charging_detail": { "name": "충전 상세" },
+      "vehicle_charging_state": { "name": "충전 상태" },
+      "vehicle_engine_state": { "name": "시동 상태" },
+      "vehicle_fuel_level": { "name": "남은 연료" },
+      "vehicle_odometer": { "name": "총 주행 거리" },
+      "vehicle_range": { "name": "주행 가능 거리" },
+      "vehicle_cabin_temperature": { "name": "실내 온도" },
+      "vehicle_hvac_speed": { "name": "팬 속도" },
+      "vehicle_make": { "name": "제조사" },
+      "vehicle_model": { "name": "모델" },
+      "vehicle_trim": { "name": "트림" },
+      "vehicle_year": { "name": "연식" },
+      "vehicle_color": { "name": "색상" },
       "temperature": { "name": "온도" },
       "humidity": { "name": "습도" },
       "battery": { "name": "배터리" },
@@ -100,6 +115,32 @@
       "value": { "name": "값" }
     },
     "binary_sensor": {
+      "vehicle_front_left_door": { "name": "앞 좌측 문" },
+      "vehicle_front_right_door": { "name": "앞 우측 문" },
+      "vehicle_rear_left_door": { "name": "뒤 좌측 문" },
+      "vehicle_rear_right_door": { "name": "뒤 우측 문" },
+      "vehicle_lock_state": { "name": "차량 잠금" },
+      "vehicle_front_left_window": { "name": "앞 좌측 창문" },
+      "vehicle_front_right_window": { "name": "앞 우측 창문" },
+      "vehicle_rear_left_window": { "name": "뒤 좌측 창문" },
+      "vehicle_rear_right_window": { "name": "뒤 우측 창문" },
+      "vehicle_warning_auxiliary_battery": { "name": "보조 배터리" },
+      "vehicle_warning_brake_fluid": { "name": "브레이크 오일" },
+      "vehicle_warning_electric_vehicle_battery": { "name": "차량 배터리" },
+      "vehicle_warning_engine_oil": { "name": "엔진 오일" },
+      "vehicle_warning_fuel": { "name": "연료 부족" },
+      "vehicle_warning_lamp_wire": { "name": "램프 와이어" },
+      "vehicle_warning_smart_key_battery": { "name": "스마트키 배터리" },
+      "vehicle_warning_tire_pressure_front_left": { "name": "타이어 공기압: 앞 좌측" },
+      "vehicle_warning_tire_pressure_front_right": { "name": "타이어 공기압: 앞 우측" },
+      "vehicle_warning_tire_pressure_rear_left": { "name": "타이어 공기압: 뒤 좌측" },
+      "vehicle_warning_tire_pressure_rear_right": { "name": "타이어 공기압: 뒤 우측" },
+      "vehicle_warning_washer_fluid": { "name": "워셔액" },
+      "vehicle_tire_pressure": { "name": "타이어 공기압" },
+      "vehicle_driving": { "name": "운전 상태" },
+      "vehicle_charging_plug": { "name": "충전기 연결" },
+      "vehicle_hvac": { "name": "공조 상태" },
+      "vehicle_defog": { "name": "앞 유리 성에 제거" },
       "acceleration": { "name": "가속도" },
       "contact": { "name": "열림 감지" },
       "door": { "name": "문" },
@@ -114,7 +155,13 @@
       "smoke": { "name": "연기" },
       "carbon_monoxide": { "name": "일산화탄소" }
     },
+    "switch": {
+      "vehicle_engine": { "name": "시동" },
+      "vehicle_charging": { "name": "충전" }
+    },
     "button": {
+      "vehicle_hvac_remote_on": { "name": "공조/시동 켜기" },
+      "vehicle_hvac_remote_off": { "name": "공조/시동 끄기" },
       "refresh": { "name": "새로고침" }
     },
     "update": {
