@@ -56,6 +56,13 @@ describe("HubActions", () => {
     ]);
   });
 
+  test("starts a Z-Wave repair with one POST", async () => {
+    const request = vi.fn(async (_input: AdvancedRequest): Promise<unknown> => true);
+    await new HubActions({ request } as never).zwaveRepair("hub-1");
+    expect(request.mock.calls.map((call) => [call[0].method, call[0].path])).toEqual([
+      ["POST", "/advanced/cupcake-api/api/hubdevices/hub-1/zwave/repair/start"]]);
+  });
+
   test("sends one reboot and does not retry other failures", async () => {
     const request = vi.fn(async (_input: AdvancedRequest): Promise<unknown> => {
       throw new AdvancedSessionError("advanced_http_error", "hub_action", 500);

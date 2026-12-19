@@ -79,6 +79,8 @@ export const advancedEndpoints = {
     `${ADVANCED_API}/installedapps?locationId=${pathToken(locationId, "invalid_location_id")}`,
   hubPing: (hubId: string, prefix: AdvancedPrefix): string =>
     `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/util/ping`,
+  hubZwaveRepair: (hubId: string, prefix: AdvancedPrefix): string =>
+    `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/zwave/repair/start`,
   hubReboot: (hubId: string, prefix: AdvancedPrefix): string =>
     `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/util/reboot`,
   // Find (tag) positions served by the Advanced proxy; one device per request.

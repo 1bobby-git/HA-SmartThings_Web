@@ -167,7 +167,8 @@
       "refresh": { "name": "Refresh" },
       "rule_run": { "name": "Run {rule}" },
       "hub_ping": { "name": "Ping hub" },
-      "hub_reboot": { "name": "Reboot hub" }
+      "hub_reboot": { "name": "Reboot hub" },
+      "hub_zwave_repair": { "name": "Repair Z-Wave network" }
     },
     "select": {
       "location_mode": { "name": "Location mode" }

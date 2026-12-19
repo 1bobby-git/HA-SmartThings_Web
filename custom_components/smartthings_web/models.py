@@ -3325,6 +3325,23 @@ def _device_has_media_playback_evidence(device: BridgeDevice) -> bool:
     )
 
 
+def uncontrolled_switch_state(device: BridgeDevice, state: BridgeState) -> bool:
+    """A power state no switch, light, media, fan or climate entity shows.
+
+    Without a safe toggle the state would otherwise appear nowhere in Home
+    Assistant, so it is shown read-only (binary sensor), never controlled.
+    """
+    return (
+        state.attribute == "switch"
+        and state.value in {"on", "off"}
+        and not is_readonly_appliance_switch(device)
+        and not is_media_device(device)
+        and not is_fan_device(device)
+        and not is_climate_device(device)
+        and control_kind(device, state) is None
+    )
+
+
 def is_readonly_appliance_switch(device: BridgeDevice) -> bool:
     """Return whether appliance power must remain read-only state."""
     device_type = _normalized_device_type(device.device_type)

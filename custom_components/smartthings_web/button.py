@@ -71,7 +71,10 @@ async def async_setup_entry(
         for device in runtime.inventory.devices.values():
             if device.location_id != runtime.location_id or hub_info(device) is None:
                 continue
-            for action in ("ping", "reboot"):
+            actions = ["ping", "reboot"]
+            if hub_info(device).zwave_radio == "ok":
+                actions.append("zwaveRepair")
+            for action in actions:
                 hub_key = f"{device.device_id}_hub_{action}"
                 if hub_key not in known:
                     known.add(hub_key)
@@ -250,11 +253,12 @@ class SmartThingsWebHubButton(SmartThingsWebDeviceEntity, ButtonEntity):
 
     def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice, action: str) -> None:
         self.action = action
-        super().__init__(runtime, device, f"hub_{action}", None)
-        self._attr_translation_key = f"hub_{action}"
-        self._attr_icon = "mdi:restart" if action == "reboot" else "mdi:lan-check"
-        # A reboot takes every hub-connected device offline for a while.
-        self._attr_entity_registry_enabled_default = action != "reboot"
+        key = {"ping": "ping", "reboot": "reboot", "zwaveRepair": "zwave_repair"}[action]
+        super().__init__(runtime, device, f"hub_{key}", None)
+        self._attr_translation_key = f"hub_{key}"
+        self._attr_icon = {"ping": "mdi:lan-check", "reboot": "mdi:restart", "zwave_repair": "mdi:wrench"}[key]
+        # A reboot or a network repair disturbs every hub-connected device for a while.
+        self._attr_entity_registry_enabled_default = action == "ping"
 
     @property
     def available(self) -> bool:

@@ -37,12 +37,12 @@ def hub_attributes(info: BridgeHubInfo) -> dict[str, Any]:
 
 async def async_hub_action(runtime: SmartThingsWebRuntime, device_id: str, command: str) -> None:
     """Send Ping or Reboot once; Bridge errors become readable HA errors."""
-    if command not in {"ping", "reboot"}:
+    if command not in {"ping", "reboot", "zwaveRepair"}:
         raise HomeAssistantError(f"Unsupported hub action: {command}")
     try:
         await runtime.client.async_execute_command(
             target_type="hub", target_id=device_id, command=command, arguments=[]
         )
     except BridgeClientError as err:
-        action = "Hub ping" if command == "ping" else "Hub reboot"
+        action = {"ping": "Hub ping", "reboot": "Hub reboot"}.get(command, "Z-Wave repair")
         raise HomeAssistantError(bridge_error_message(action, err)) from err

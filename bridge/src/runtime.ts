@@ -127,7 +127,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.91";
+const bridgeVersion = "1.8.92";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -553,6 +553,12 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         if (!raw) throw new Error("hub_identifier_unavailable");
         await hubActions.reboot(raw);
         log.info("hub_action:reboot:accepted");
+      },
+      zwaveRepair: async (alias) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        if (!raw) throw new Error("hub_identifier_unavailable");
+        await hubActions.zwaveRepair(raw);
+        log.info("hub_action:zwave_repair:accepted");
       }
     },
     timeoutMs: deps.config.commandConfirmationTimeoutMs ?? 30_000,

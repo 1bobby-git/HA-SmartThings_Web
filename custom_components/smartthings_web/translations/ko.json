@@ -169,7 +169,8 @@
       "refresh": { "name": "새로고침" },
       "rule_run": { "name": "{rule} 실행" },
       "hub_ping": { "name": "허브 Ping" },
-      "hub_reboot": { "name": "허브 재부팅" }
+      "hub_reboot": { "name": "허브 재부팅" },
+      "hub_zwave_repair": { "name": "Z-Wave 네트워크 복구" }
     },
     "select": {
       "location_mode": { "name": "위치 모드" }

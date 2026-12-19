@@ -36,6 +36,14 @@ export class HubActions {
     }, accept));
   }
 
+  /** Starts a Z-Wave network repair; the hub runs it on its own. */
+  async zwaveRepair(hubId: string): Promise<void> {
+    await this.#each((prefix) => this.session.request({
+      endpoint: "hub_action", method: "POST", path: advancedEndpoints.hubZwaveRepair(hubId, prefix),
+      timeoutMs: 15_000, allowEmptyResponse: true
+    }, accept));
+  }
+
   async #each(send: (prefix: AdvancedPrefix) => Promise<unknown>): Promise<void> {
     let last: unknown;
     for (const prefix of PREFIXES) {

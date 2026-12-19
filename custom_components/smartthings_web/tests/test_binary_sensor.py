@@ -211,7 +211,11 @@ class SmartThingsWebBinarySensorTests(unittest.TestCase):
 
         candidates = _binary_sensor_candidates(device)
 
-        self.assertEqual(candidates, [(contact, BINARY_STATES["contact"])])
+        # With no safe toggle the switch entity cannot exist, so power shows read-only.
+        self.assertEqual(
+            candidates,
+            [(power, BINARY_STATES["switch"]), (contact, BINARY_STATES["contact"])],
+        )
 
 
 class SmartThingsWebBinarySensorSetupTests(unittest.IsolatedAsyncioTestCase):

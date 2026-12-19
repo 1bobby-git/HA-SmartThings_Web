@@ -18,12 +18,13 @@ from .models import (
     disambiguated_state_names,
     is_readonly_appliance_switch,
     location_name,
+    uncontrolled_switch_state,
     occupancy_source_states,
     occupancy_value,
     people_count_value,
     web_state_label,
 )
-from .vehicle import vehicle_binary_for_state
+from .vehicle import vehicle_binary_for_state, vehicle_toggle_for_state
 
 
 @dataclass(frozen=True)
@@ -280,7 +281,11 @@ def _binary_sensor_candidates(
             )))
             continue
         description = BINARY_STATES.get(state.attribute)
-        if state.attribute == "switch" and not is_readonly_appliance_switch(device):
+        if (
+            state.attribute == "switch"
+            and not is_readonly_appliance_switch(device)
+            and not (uncontrolled_switch_state(device, state) and vehicle_toggle_for_state(device, state) is None)
+        ):
             description = None
         if description is not None and state.attribute != "occupancy":
             candidates.append((state, description))
