@@ -503,6 +503,76 @@ class SmartThingsWebMediaPlayerTests(unittest.TestCase):
         self.assertEqual(aware.isoformat(), "2026-08-25T00:00:00+00:00")
 
 
+class SmartThingsWebMediaSourceTests(unittest.TestCase):
+    """tts.speak and the media browser hand play_media a media-source:// id."""
+
+    def _player(self):
+        device = BridgeDevice("dev_003", "loc_001", None, "Speaker", None, True,
+                              states={}, controls=_media_controls())
+
+        class Client:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, object]] = []
+
+            async def async_execute_command(self, **kwargs: object) -> None:
+                self.calls.append(kwargs)
+
+        client = Client()
+        runtime = type("Runtime", (), {"client": client})()
+        player = SmartThingsWebMediaPlayer(runtime, device)
+        player.hass = object()
+        player.entity_id = "media_player.speaker"
+        return player, client
+
+    def _install_media_source(self, resolve):
+        source = ModuleType("homeassistant.components.media_source")
+        source.async_resolve_media = resolve  # type: ignore[attr-defined]
+        previous = sys.modules.get("homeassistant.components.media_source")
+        sys.modules["homeassistant.components.media_source"] = source
+        components = sys.modules["homeassistant.components"]
+        previous_attr = getattr(components, "media_source", None)
+        components.media_source = source  # type: ignore[attr-defined]
+        media_module.async_process_play_media_url = (  # type: ignore[attr-defined]
+            lambda _hass, url: url if url.startswith("http") else f"http://ha.local:8123{url}"
+        )
+
+        def restore() -> None:
+            if previous is None:
+                sys.modules.pop("homeassistant.components.media_source", None)
+            else:
+                sys.modules["homeassistant.components.media_source"] = previous
+            components.media_source = previous_attr  # type: ignore[attr-defined]
+
+        self.addCleanup(restore)
+
+    def test_tts_media_source_is_resolved_to_a_playable_url(self) -> None:
+        calls: list[tuple[object, ...]] = []
+
+        async def resolve(hass, media_id, target):
+            calls.append((media_id, target))
+            return type("Play", (), {"url": "/api/tts_proxy/abc.mp3", "mime_type": "audio/mpeg"})()
+
+        self._install_media_source(resolve)
+        player, client = self._player()
+
+        asyncio.run(player.async_play_media("music", "media-source://tts/cloud?message=hi"))
+
+        self.assertEqual(calls, [("media-source://tts/cloud?message=hi", "media_player.speaker")])
+        self.assertEqual([call["command"] for call in client.calls], ["playTrackAndResume"])
+        self.assertEqual(client.calls[0]["arguments"], ["http://ha.local:8123/api/tts_proxy/abc.mp3"])
+
+    def test_unresolvable_media_source_is_a_home_assistant_error(self) -> None:
+        async def resolve(hass, media_id, target):
+            raise ValueError("Unresolvable")
+
+        self._install_media_source(resolve)
+        player, client = self._player()
+
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(player.async_play_media("music", "media-source://media_source/local/x.mp3"))
+        self.assertEqual(client.calls, [])
+
+
 def _media_controls() -> dict[str, BridgeControl]:
     controls = [
         BridgeControl(

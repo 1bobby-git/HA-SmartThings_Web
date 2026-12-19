@@ -39,6 +39,7 @@ def _install_homeassistant_stubs() -> None:
         BUTTON = "button"
         CLIMATE = "climate"
         COVER = "cover"
+        DEVICE_TRACKER = "device_tracker"
         EVENT = "event"
         FAN = "fan"
         IMAGE = "image"

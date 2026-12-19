@@ -374,12 +374,34 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
         await self._async_command("mute" if mute else "unmute", [])
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs: object) -> None:
-        """Play a track and resume playback."""
+        """Play a track and resume playback.
+
+        ``tts.speak`` and the media browser pass ``media-source://`` ids. The
+        speaker downloads the track itself, so resolve them to a playable URL
+        first; a raw media-source id reaches the device as an unusable string.
+        """
+        if media_id.startswith(MEDIA_SOURCE_PREFIX):
+            media_type, media_id = await self._async_resolve_media_source(media_id)
         if not _is_play_track_media_type(media_type):
             raise HomeAssistantError(
                 f"SmartThings Web media device has no observed {media_type} argument shape"
             )
         await self._async_command("playTrackAndResume", [media_id])
+
+    async def _async_resolve_media_source(self, media_id: str) -> tuple[str, str]:
+        from homeassistant.components import media_source
+        from homeassistant.components.media_player import async_process_play_media_url
+
+        try:
+            item = await media_source.async_resolve_media(
+                self.hass, media_id, getattr(self, "entity_id", None)
+            )
+        except Exception as err:  # noqa: BLE001 - media_source raises its own Unresolvable
+            raise HomeAssistantError(
+                "SmartThings Web media source could not be resolved"
+            ) from err
+        url = async_process_play_media_url(self.hass, item.url)
+        return item.mime_type or "music", url
 
     async def async_set_repeat(self, repeat: str) -> None:
         """Set repeat mode through an observed SmartThings control."""
@@ -645,9 +667,13 @@ def _string_list(value: object | None) -> list[str]:
     return []
 
 
+MEDIA_SOURCE_PREFIX = "media-source://"
+
+
 def _is_play_track_media_type(media_type: str) -> bool:
     normalized = media_type.strip().lower().replace("_", "-")
-    return normalized in {"music", "playlist", "track", "url"}
+    # Resolved media sources (TTS included) report a MIME type such as audio/mpeg.
+    return normalized in {"music", "playlist", "track", "url"} or normalized.startswith("audio/")
 
 
 def _is_play_track_control(control: BridgeControl) -> bool:

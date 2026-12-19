@@ -1798,6 +1798,15 @@ class AirConditionerBinding:
     setpoint_command: BridgeCommandDescriptor | None = None
     fan_state: BridgeState | None = None
     fan_command: BridgeCommandDescriptor | None = None
+    power_on_command: BridgeCommandDescriptor | None = None
+    power_off_command: BridgeCommandDescriptor | None = None
+
+    @property
+    def has_power(self) -> bool:
+        """Return whether HA can switch the unit on and off."""
+        return self.power_control is not None or (
+            self.power_on_command is not None and self.power_off_command is not None
+        )
 
 
 def air_conditioner_binding(device: BridgeDevice | None) -> AirConditionerBinding | None:
@@ -1819,8 +1828,19 @@ def air_conditioner_binding(device: BridgeDevice | None) -> AirConditionerBindin
     power_control = (
         toggle_control_for_state(device, power_state) if power_state is not None else None
     )
-    if power_control is None or not safe_observed_control(power_control):
-        power_state = power_control = None
+    if power_control is not None and not safe_observed_control(power_control):
+        power_control = None
+    power_on_command = power_off_command = None
+    if power_state is not None and power_control is None:
+        # The projected Advanced toggle needs an on/off value when the catalog
+        # arrives; IR and system units can miss it, so fall back to the exact
+        # zero-argument switch on/off descriptors of the same capability.
+        power_on_command = _air_conditioner_power_command(device, power_state, "on")
+        power_off_command = _air_conditioner_power_command(device, power_state, "off")
+        if power_on_command is None or power_off_command is None:
+            power_on_command = power_off_command = None
+    if power_control is None and power_on_command is None:
+        power_state = None
     setpoint_state = _air_conditioner_state(device, "coolingSetpoint", component)
     setpoint_command = (
         _air_conditioner_command(
@@ -1848,7 +1868,38 @@ def air_conditioner_binding(device: BridgeDevice | None) -> AirConditionerBindin
         setpoint_command=setpoint_command,
         fan_state=fan_state,
         fan_command=fan_command,
+        power_on_command=power_on_command,
+        power_off_command=power_off_command,
     )
+
+
+def _air_conditioner_power_command(
+    device: BridgeDevice, state: BridgeState, command_name: str
+) -> BridgeCommandDescriptor | None:
+    """Return the one exact zero-argument switch command beside the power state."""
+    matches = [
+        command
+        for command in device.commands
+        if (command.component, command.capability, command.command)
+        == (state.component, state.capability, command_name)
+    ]
+    if len(matches) != 1:
+        return None
+    command = matches[0]
+    if (
+        command.transport != "advanced"
+        or command.confirmation != "state"
+        or command.arguments
+    ):
+        return None
+    if any(
+        omission.component == state.component
+        and omission.capability == state.capability
+        and omission.command in (None, command_name)
+        for omission in device.command_omissions
+    ):
+        return None
+    return command
 
 
 def air_conditioner_sibling(
@@ -2171,11 +2222,26 @@ def state_has_entity_value(state: BridgeState) -> bool:
     return state.value is not None
 
 
+GEOLOCATION_TRACKER_ATTRIBUTES = frozenset({
+    "accuracy",
+    "altitudeAccuracy",
+    "heading",
+    "lastUpdateTime",
+    "latitude",
+    "longitude",
+    "method",
+    "speed",
+})
+
+
 def sensor_state_owned_by_primary_domain(
     device: BridgeDevice, state: BridgeState
 ) -> bool:
     """Avoid raw sensor duplicates when an official-style rich domain owns a state."""
     attribute = state.attribute
+    if state.capability_role == "geolocation" and attribute in GEOLOCATION_TRACKER_ATTRIBUTES:
+        # Coordinates belong to the device_tracker, never to raw sensors.
+        return True
     if is_media_device(device) and attribute in MEDIA_ATTRIBUTES:
         return True
     if is_fan_device(device) and attribute in FAN_ATTRIBUTES | {"level", "percent"}:

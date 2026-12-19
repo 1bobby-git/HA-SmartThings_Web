@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 else:
     ServiceCall = Any
 
+from .bridge_client import BridgeClientError, bridge_error_message
 from .const import (
     DOMAIN,
     SERVICE_EXECUTE_COMMAND,
@@ -42,6 +43,29 @@ _MAX_ARGUMENT_BYTES = 8192
 
 _TOKEN = vol.Match(_TOKEN_PATTERN)
 _DEVICE_TARGET = vol.Match(_TARGET_PATTERN)
+
+
+def _whole_seconds(minimum: int, maximum: int) -> Any:
+    """Accept a whole number in range; reject bools, fractions and text.
+
+    A validator must raise: returning ``vol.Invalid`` passed the Invalid object
+    on as the timeout value.
+    """
+
+    def validate(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise vol.Invalid("timeout")
+        if isinstance(value, float) and (not isfinite(value) or not value.is_integer()):
+            raise vol.Invalid("timeout")
+        number = int(value)
+        if not minimum <= number <= maximum:
+            raise vol.Invalid("timeout")
+        return number
+
+    return validate
+
+
+_TIMEOUT = _whole_seconds(1, 120)
 
 
 def _phrase(value: Any) -> str:
@@ -102,9 +126,7 @@ EXECUTE_COMMAND_SCHEMA = vol.Schema(
         vol.Required("command"): _TOKEN,
         vol.Optional("arguments", default=list): _arguments,
         vol.Optional("confirm", default=True): bool,
-        vol.Optional("timeout", default=30): vol.All(
-            int, lambda value: value if 1 <= value <= 120 else vol.Invalid("timeout")
-        ),
+        vol.Optional("timeout", default=30): _TIMEOUT,
     },
     extra=vol.PREVENT_EXTRA,
 )
@@ -124,22 +146,18 @@ SPEAK_SCHEMA = vol.Schema(
     {
         vol.Required("device_id"): _DEVICE_TARGET,
         vol.Required("phrase"): _phrase,
-        vol.Optional("timeout", default=30): vol.All(
-            int, lambda value: value if 1 <= value <= 120 else vol.Invalid("timeout")
-        ),
+        vol.Optional("timeout", default=30): _TIMEOUT,
     },
     extra=vol.PREVENT_EXTRA,
 )
 VEHICLE_HVAC_START_SCHEMA = vol.Schema(
     {
         vol.Required("device_id"): _DEVICE_TARGET,
-        vol.Optional("duration"): vol.All(int, vol.Range(min=0, max=100)),
+        vol.Optional("duration"): _whole_seconds(0, 100),
         vol.Optional("temperature"): vol.All(vol.Coerce(float), vol.Range(min=-460, max=10000)),
         vol.Optional("temperature_unit", default="C"): vol.In(["C", "F"]),
         vol.Optional("defog"): vol.In(["on", "off"]),
-        vol.Optional("timeout", default=60): vol.All(
-            int, lambda value: value if 1 <= value <= 120 else vol.Invalid("timeout")
-        ),
+        vol.Optional("timeout", default=60): _TIMEOUT,
     },
     extra=vol.PREVENT_EXTRA,
 )
@@ -218,21 +236,80 @@ async def async_handle_execute_command(hass: HomeAssistant, call: ServiceCall) -
     data: dict[str, Any] = dict(call.data)
     device_id = _bridge_alias_for_device(hass, data["device_id"])
     runtime = _runtime_for_device(hass, device_id)
-    if runtime is not None:
-        client = runtime.client
-        await client.async_execute_command(
-            target_type="device",
-            target_id=device_id,
-            component=data["component"],
-            capability=data["capability"],
-            command=data["command"],
-            arguments=list(data["arguments"]),
-            require_advanced=True,
-            confirm=data["confirm"],
-            timeout=data["timeout"],
-        )
-        return
-    _raise_device_not_found()
+    if runtime is None:
+        _raise_device_not_found()
+    device = runtime.inventory.devices.get(device_id)
+    component, capability = _resolve_command_target(
+        device, data["component"], data["capability"], data["command"]
+    )
+    await _async_execute(
+        runtime,
+        "command",
+        target_type="device",
+        target_id=device_id,
+        component=component,
+        capability=capability,
+        command=data["command"],
+        arguments=list(data["arguments"]),
+        require_advanced=True,
+        confirm=data["confirm"],
+        timeout=data["timeout"],
+    )
+
+
+def _resolve_command_target(
+    device: Any, component: str, capability: str, command: str
+) -> tuple[str, str]:
+    """Map readable names (``main``, ``speechSynthesis``) to the Bridge aliases.
+
+    The Bridge names components and capabilities with opaque ``identifier_``
+    aliases, so the documented default ``component: main`` never matched a
+    catalog entry. Aliases pass through unchanged; a readable name resolves
+    only to exactly one catalog command, otherwise the Bridge decides.
+    """
+    descriptors = [
+        descriptor
+        for descriptor in getattr(device, "commands", ()) or ()
+        if descriptor.command == command
+    ]
+    if not descriptors or (
+        component.startswith("identifier_") and capability.startswith("identifier_")
+    ):
+        return component, capability
+    folded_component = component.strip().lower()
+    folded_capability = capability.strip().lower().replace(".", "")
+    candidates = [
+        descriptor
+        for descriptor in descriptors
+        if descriptor.component == component
+        or (descriptor.component_role or "").strip().lower() == folded_component
+    ]
+    exact = [
+        descriptor
+        for descriptor in candidates
+        if descriptor.capability == capability
+        or (getattr(descriptor, "capability_role", None) or "").replace(".", "") == folded_capability
+    ]
+    if len(exact) == 1:
+        return exact[0].component, exact[0].capability
+    if not exact and not capability.startswith("identifier_") and len(candidates) == 1:
+        # One command of that name on the component: the capability is unambiguous.
+        return candidates[0].component, candidates[0].capability
+    if len(exact) > 1 or len(candidates) > 1:
+        _raise_service_error("command_control_ambiguous")
+    return component, capability
+
+
+async def _async_execute(runtime: Any, action: str, **kwargs: Any) -> None:
+    """Send one command and turn Bridge failures into readable HA errors."""
+    try:
+        await runtime.client.async_execute_command(**kwargs)
+    except BridgeClientError as err:
+        try:
+            from homeassistant.exceptions import HomeAssistantError
+        except ImportError:  # Minimal test environments do not ship Home Assistant.
+            raise RuntimeError(bridge_error_message(action, err)) from err
+        raise HomeAssistantError(bridge_error_message(action, err)) from err
 
 
 async def async_handle_list_commands(
@@ -289,7 +366,9 @@ async def async_handle_speak(hass: HomeAssistant, call: ServiceCall) -> None:
         or descriptor.arguments[0].schema.get("type") != "string"
     ):
         _raise_service_error("invalid_arguments")
-    await runtime.client.async_execute_command(
+    await _async_execute(
+        runtime,
+        "speak",
         target_type="device",
         target_id=device_id,
         component=descriptor.component,
@@ -322,7 +401,9 @@ async def async_handle_vehicle_hvac_start(hass: HomeAssistant, call: ServiceCall
     )
     if argument is None:
         _raise_service_error("invalid_arguments")
-    await runtime.client.async_execute_command(
+    await _async_execute(
+        runtime,
+        "vehicle climate",
         target_type="device",
         target_id=device_id,
         component=descriptor.component,
@@ -368,7 +449,9 @@ async def async_handle_refresh_device(hass: HomeAssistant, call: ServiceCall) ->
     )
     if refresh is None:
         _raise_service_error("capability_not_found")
-    await runtime.client.async_execute_command(
+    await _async_execute(
+        runtime,
+        "refresh",
         target_type="device",
         target_id=device_id,
         component=refresh.component,

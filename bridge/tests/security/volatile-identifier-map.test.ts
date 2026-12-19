@@ -120,6 +120,29 @@ describe("VolatileIdentifierMap", () => {
     );
   });
 
+  test("maps SmartTag geolocation semantics so Home Assistant can build a tracker", () => {
+    const identifiers = new VolatileIdentifierMap((kind, raw) =>
+      kind === "device" ? `dev_${raw}` : `identifier_${raw.replace(/[.]/gu, "_")}`
+    );
+
+    identifiers.observeRawAdvancedDeviceSnapshot({
+      items: [
+        {
+          deviceId: "smart-tag",
+          components: [
+            {
+              id: "main",
+              capabilities: [{ id: "geolocation", status: {} }, { id: "tag.tagButton", status: {} }]
+            }
+          ]
+        }
+      ]
+    });
+
+    expect(identifiers.semanticIdentifierRole("identifier_geolocation")).toBe("geolocation");
+    expect(identifiers.semanticIdentifierRole("identifier_tag_tagButton")).toBeUndefined();
+  });
+
   test("maps refresh semantics from the raw Advanced component inventory", () => {
     const identifiers = new VolatileIdentifierMap((kind, raw) =>
       kind === "device" ? `dev_${raw}` : `identifier_${raw.replace(".", "_")}`

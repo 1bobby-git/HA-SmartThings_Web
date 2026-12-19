@@ -105,7 +105,9 @@ def _normalized_device_type(value: str | None) -> str:
     return (value or "").strip().lower().replace("-", "_")
 
 
-_PRIMARY_DEVICE_ENTITY_SUFFIXES = {"climate", "cover", "fan", "image", "media_player"}
+_PRIMARY_DEVICE_ENTITY_SUFFIXES = {
+    "climate", "cover", "fan", "geolocation", "image", "media_player",
+}
 _PRIMARY_CONTROL_DEVICE_ENTITY_SUFFIXES = {"fan"}
 
 _ENTITY_PLATFORM_DOMAINS = {
@@ -113,6 +115,7 @@ _ENTITY_PLATFORM_DOMAINS = {
     "button",
     "climate",
     "cover",
+    "device_tracker",
     "event",
     "fan",
     "image",

@@ -1,0 +1,38 @@
+{
+  "_source": "SmartThings geolocation capability attributes (latitude, longitude, method, accuracy, altitudeAccuracy, heading, speed, lastUpdateTime). SmartTag 2 devices list this capability; SmartThings community reports (May 2025) say it is normally left empty for tags. Values below are synthetic.",
+  "devices": {
+    "smarttag_empty": {
+      "presentation": "smart_tag_2",
+      "components": {
+        "main": {
+          "geolocation": {
+            "latitude": {"value": null},
+            "longitude": {"value": null},
+            "method": {"value": null},
+            "accuracy": {"value": null, "unit": "m"},
+            "lastUpdateTime": {"value": null}
+          },
+          "tag.tagButton": {"tagButton": {"value": "pushed"}},
+          "battery": {"battery": {"value": 90, "unit": "%"}}
+        }
+      }
+    },
+    "smarttag_located": {
+      "presentation": "smart_tag_2",
+      "components": {
+        "main": {
+          "geolocation": {
+            "latitude": {"value": 37.5665},
+            "longitude": {"value": 126.978},
+            "method": {"value": "gps"},
+            "accuracy": {"value": 12.4, "unit": "m"},
+            "heading": {"value": 90},
+            "speed": {"value": 0},
+            "lastUpdateTime": {"value": "2026-12-19T11:00:00.000Z"}
+          },
+          "battery": {"battery": {"value": 80, "unit": "%"}}
+        }
+      }
+    }
+  }
+}

@@ -560,8 +560,10 @@ class SmartThingsWebAirConditionerTests(unittest.TestCase):
         self.assertEqual((entity.min_temp, entity.max_temp), (60.0, 86.0))
         self.assertEqual(entity.target_temperature, 78.0)
 
-    def test_without_power_toggle_off_is_not_offered_and_mode_is_sent_alone(self) -> None:
-        device = ac_device("ir_air_conditioner", toggles=False)
+    def test_without_any_power_command_off_is_not_offered_and_mode_is_sent_alone(self) -> None:
+        device = ac_device(
+            "ir_air_conditioner", toggles=False, skip_commands=frozenset({"on", "off"})
+        )
         entity, client = ac_entity(device)
 
         self.assertNotIn(HVACMode.OFF, entity.hvac_modes)
@@ -571,6 +573,67 @@ class SmartThingsWebAirConditionerTests(unittest.TestCase):
             asyncio.run(entity.async_set_hvac_mode(HVACMode.OFF))
 
         self.assertEqual([call["command"] for call in client.calls], ["setAirConditionerMode"])
+
+    def test_without_toggle_off_uses_the_switch_descriptors(self) -> None:
+        """Cafe report: fan-only AC card listed auto/cool/dry/fan_only but no off."""
+        device = ac_device("ir_air_conditioner", toggles=False)
+        state_of(device, "main", "switch").value = "on"
+        state_of(device, "main", "airConditionerMode").value = "fanOnly"
+        entity, client = ac_entity(device)
+        switch_state = state_of(device, "main", "switch")
+
+        self.assertEqual(entity.hvac_modes[0], HVACMode.OFF)
+        self.assertEqual(entity.hvac_mode, HVACMode.FAN_ONLY)
+        self.assertTrue(entity.supported_features & ClimateEntityFeature.TURN_OFF)
+
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.OFF))
+        self.assertEqual(client.calls[-1], {
+            "target_type": "device",
+            "target_id": "dev_ir_air_conditioner",
+            "component": switch_state.component,
+            "capability": switch_state.capability,
+            "attribute": "switch",
+            "command": "off",
+            "arguments": [],
+            "require_advanced": True,
+            "confirm": True,
+        })
+        self.assertEqual(entity.hvac_mode, HVACMode.OFF)
+
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.COOL))
+        self.assertEqual([call["command"] for call in client.calls],
+                         ["off", "on", "setAirConditionerMode"])
+        self.assertEqual(entity.hvac_mode, HVACMode.COOL)
+
+    def test_unknown_switch_value_still_offers_off_through_descriptors(self) -> None:
+        device = ac_device("ir_air_conditioner")
+        state_of(device, "main", "switch").value = None
+        device.controls.clear()
+        entity, client = ac_entity(device)
+
+        self.assertIn(HVACMode.OFF, entity.hvac_modes)
+        self.assertEqual(entity.hvac_mode, HVACMode.AUTO)
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.DRY))
+        self.assertEqual([call["command"] for call in client.calls],
+                         ["on", "setAirConditionerMode"])
+
+    def test_switch_descriptors_fail_closed_when_omitted_or_ambiguous(self) -> None:
+        cases = {
+            "off omitted": ac_device(
+                "ir_air_conditioner", toggles=False, omissions=(("main", "switch:off"),)
+            ),
+            "on missing": ac_device(
+                "ir_air_conditioner", toggles=False, skip_commands=frozenset({"on"})
+            ),
+            "off duplicated": ac_device(
+                "ir_air_conditioner", toggles=False, duplicate_commands=frozenset({"off"})
+            ),
+        }
+        for label, device in cases.items():
+            with self.subTest(label):
+                entity, _client = ac_entity(device)
+                self.assertNotIn(HVACMode.OFF, entity.hvac_modes)
+                self.assertFalse(entity.supported_features & ClimateEntityFeature.TURN_OFF)
 
     def test_missing_setpoint_descriptor_drops_only_target_temperature(self) -> None:
         device = ac_device("ir_air_conditioner", skip_commands=frozenset({"setCoolingSetpoint"}))

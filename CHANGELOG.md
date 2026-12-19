@@ -1,3 +1,14 @@
+## 1.8.84
+
+- 통합: 에어컨 온도 조절(climate) 엔티티의 운전 모드에 `끄기`가 빠지는 문제를 고쳤습니다. 지금까지는 Bridge가 만든 전원 토글이 있을 때만 `끄기`가 보였는데, IR·시스템 에어컨처럼 전원 토글이 생기지 않는 기기에서는 자동·냉방·제습·송풍만 보였습니다. 이제 토글이 없으면 같은 기능의 `switch` 켜기·끄기 명령으로 `끄기`와 켜기/끄기를 제공합니다. 꺼진 상태에서 다른 모드를 고르면 전원을 먼저 켭니다.
+- 통합: SmartThings `geolocation` 기능이 실제 위도·경도를 보고하는 기기(SmartTag, 휴대폰 등)에 위치 추적(device_tracker) 엔티티를 만듭니다. 값이 비어 있거나 0,0이면 만들지 않고, 위치 값은 원시 센서로 따로 만들지 않습니다.
+- 주의: SmartTag 위치는 보통 SmartThings Find 서비스에만 있고 SmartThings 기기 상태의 `geolocation`은 비어 있다고 알려져 있습니다. 이 경우 위치 엔티티는 생기지 않습니다. 실제 SmartTag로는 확인하지 못했습니다.
+- 통합: `tts.speak`나 미디어 브라우저에서 스피커로 재생할 때 `media-source://` 주소를 재생 가능한 URL로 바꿔 보냅니다. 지금까지는 그 주소를 그대로 보내 스피커가 재생하지 못했습니다.
+- 통합 서비스 점검: `execute_command`·`speak`·`vehicle_hvac_start`의 시간 제한 검사가 범위를 벗어난 값을 오류로 막지 않고 넘기던 문제를 고쳤습니다. Bridge 오류는 이제 `SmartThings Web speak failed: command_execution_failed`처럼 읽을 수 있는 HA 오류로 보입니다.
+- 통합: `execute_command`에서 `component: main`, `capability: speechSynthesis`처럼 읽기 쉬운 이름도 받습니다. 기기 명령 목록에서 정확히 하나로 정해질 때만 바꾸고, 둘 이상이면 `command_control_ambiguous` 오류를 냅니다.
+- Bridge: `geolocation` 기능 역할을 HA로 전달합니다. 그 밖의 Bridge 동작은 바뀌지 않았습니다.
+- 위치 추적은 Bridge 앱과 HACS 통합 둘 다 1.8.84로 올려야 동작합니다. 에어컨 끄기와 서비스 수정은 HACS 통합 업데이트만으로 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.83
 
 - 통합: SmartThings 에어컨(`airConditionerMode` 기능)을 Home Assistant 온도 조절(climate) 엔티티로 만듭니다. 지금까지 통합은 `thermostatMode`만 온도 조절 기기로 인식해서, 에어컨에는 전원 스위치·풍량 팬·센서만 생기고 냉방·송풍 같은 운전 모드, 희망 온도, 바람 세기를 바꿀 수 없었습니다.

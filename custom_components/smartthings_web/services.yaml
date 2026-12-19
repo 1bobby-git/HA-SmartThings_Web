@@ -1,6 +1,9 @@
 execute_command:
   name: Execute command
-  description: Execute a validated Advanced SmartThings Web command through the local Bridge.
+  description: >-
+    Execute a validated Advanced SmartThings Web command through the local Bridge.
+    Component and capability take the identifiers from list_commands, or readable names
+    such as main and speechSynthesis when they match exactly one catalog command.
   fields:
     device_id:
       name: Device

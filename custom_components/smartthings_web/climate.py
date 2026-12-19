@@ -199,7 +199,7 @@ class SmartThingsWebClimate(SmartThingsWebDeviceEntity, ClimateEntity):
         binding = self._air_conditioner()
         if binding is not None:
             modes = list(_ac_mode_options(self.bridge_device, binding))
-            if binding.power_control is not None:
+            if binding.has_power:
                 modes.insert(0, HVACMode.OFF)
             return modes
         modes = _mode_options(self.bridge_device)
@@ -314,33 +314,41 @@ class SmartThingsWebClimate(SmartThingsWebDeviceEntity, ClimateEntity):
         await self._execute_descriptor(binding.fan_command, binding.fan_state, [option])
 
     async def async_turn_on(self) -> None:
-        """Turn the air conditioner on through its exact power toggle."""
+        """Turn the air conditioner on through its exact power command."""
         binding = self._air_conditioner()
-        if binding is None or binding.power_control is None:
+        if binding is None or not binding.has_power:
             raise HomeAssistantError("SmartThings Web climate power control is unavailable")
-        await self._execute(binding.power_control, "on", [])
+        await self._async_ac_power(binding, True)
 
     async def async_turn_off(self) -> None:
-        """Turn the air conditioner off through its exact power toggle."""
+        """Turn the air conditioner off through its exact power command."""
         binding = self._air_conditioner()
-        if binding is None or binding.power_control is None:
+        if binding is None or not binding.has_power:
             raise HomeAssistantError("SmartThings Web climate power control is unavailable")
-        await self._execute(binding.power_control, "off", [])
+        await self._async_ac_power(binding, False)
+
+    async def _async_ac_power(self, binding: AirConditionerBinding, on: bool) -> None:
+        command = "on" if on else "off"
+        if binding.power_control is not None:
+            await self._execute(binding.power_control, command, [])
+            return
+        descriptor = binding.power_on_command if on else binding.power_off_command
+        await self._execute_descriptor(descriptor, binding.power_state, [])
 
     async def _async_set_ac_hvac_mode(
         self, binding: AirConditionerBinding, hvac_mode: HVACMode
     ) -> None:
         if hvac_mode == HVACMode.OFF:
-            if binding.power_control is None:
+            if not binding.has_power:
                 raise HomeAssistantError("SmartThings Web climate power control is unavailable")
-            await self._execute(binding.power_control, "off", [])
+            await self._async_ac_power(binding, False)
             return
         option = _ac_mode_options(self.bridge_device, binding).get(hvac_mode)
         if option is None:
             raise HomeAssistantError("SmartThings Web climate mode is unavailable")
-        if binding.power_control is not None and _ac_power(binding) is not True:
+        if binding.has_power and _ac_power(binding) is not True:
             # Samsung units ignore or reject a mode change while switched off.
-            await self._execute(binding.power_control, "on", [])
+            await self._async_ac_power(binding, True)
         await self._execute_descriptor(binding.mode_command, binding.mode_state, [option])
 
     async def _async_set_ac_temperature(
@@ -423,7 +431,7 @@ def _ac_features(
         features |= ClimateEntityFeature.TARGET_TEMPERATURE
     if binding.fan_command is not None and _ac_fan_options(device, binding):
         features |= ClimateEntityFeature.FAN_MODE
-    if binding.power_control is not None:
+    if binding.has_power:
         features |= ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     return features
 

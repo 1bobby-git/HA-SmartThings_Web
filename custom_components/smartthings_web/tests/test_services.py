@@ -741,5 +741,83 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
                 client.async_execute_command.assert_not_awaited()
 
 
+class SmartThingsWebServiceAuditTests(unittest.IsolatedAsyncioTestCase):
+    """Regression tests from the 1.8.84 service audit."""
+
+    def _hass(self, device: object, client: object):
+        runtime = SimpleNamespace(client=client, inventory=SimpleNamespace(devices={"dev_001": device}))
+        return SimpleNamespace(
+            config_entries=SimpleNamespace(
+                async_entries=lambda _domain: [SimpleNamespace(runtime_data=runtime)]
+            )
+        )
+
+    def test_timeouts_must_be_whole_seconds_in_range(self) -> None:
+        base = {"device_id": "dev_001", "phrase": "hi"}
+        for value in (0, 121, True, 1.5, "30", float("inf")):
+            with self.subTest(value=value), self.assertRaises(vol.Invalid):
+                SPEAK_SCHEMA({**base, "timeout": value})
+        self.assertEqual(SPEAK_SCHEMA({**base, "timeout": 45.0})["timeout"], 45)
+        self.assertIsInstance(SPEAK_SCHEMA({**base, "timeout": 45.0})["timeout"], int)
+        command = {"device_id": "dev_001", "capability": "switch", "command": "on"}
+        with self.assertRaises(vol.Invalid):
+            EXECUTE_COMMAND_SCHEMA({**command, "timeout": 0})
+        with self.assertRaises(vol.Invalid):
+            VEHICLE_HVAC_START_SCHEMA({"device_id": "dev_car", "timeout": 500})
+        self.assertEqual(VEHICLE_HVAC_START_SCHEMA({"device_id": "dev_car", "duration": 10.0})["duration"], 10)
+
+    async def test_execute_command_maps_readable_names_to_bridge_aliases(self) -> None:
+        speak = _descriptor(component="identifier_c1", capability="identifier_s1",
+                            capability_role="speechsynthesis", command="speak",
+                            arguments=(_phrase_argument(),))
+        switch_on = _descriptor(component="identifier_c1", capability="identifier_w1", command="on")
+        device = SimpleNamespace(commands=(speak, switch_on))
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        hass = self._hass(device, client)
+
+        for capability, command, arguments, expected in (
+            ("speechSynthesis", "speak", ["안녕"], "identifier_s1"),
+            ("switch", "on", [], "identifier_w1"),
+            ("identifier_w1", "on", [], "identifier_w1"),
+        ):
+            client.async_execute_command.reset_mock()
+            data = EXECUTE_COMMAND_SCHEMA({"device_id": "dev_001", "capability": capability,
+                                           "command": command, "arguments": arguments,
+                                           "confirm": False})
+            await async_handle_execute_command(hass, SimpleNamespace(data=data))
+            kwargs = client.async_execute_command.await_args.kwargs
+            self.assertEqual((kwargs["component"], kwargs["capability"]), ("identifier_c1", expected))
+
+    async def test_execute_command_refuses_to_guess_between_two_capabilities(self) -> None:
+        first = _descriptor(component="identifier_c1", capability="identifier_a", command="on")
+        second = _descriptor(component="identifier_c1", capability="identifier_b", command="on")
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        hass = self._hass(SimpleNamespace(commands=(first, second)), client)
+        data = EXECUTE_COMMAND_SCHEMA({"device_id": "dev_001", "capability": "switch", "command": "on"})
+
+        with self.assertRaisesRegex(Exception, "command_control_ambiguous"):
+            await async_handle_execute_command(hass, SimpleNamespace(data=data))
+        client.async_execute_command.assert_not_awaited()
+
+    async def test_bridge_failures_become_readable_service_errors(self) -> None:
+        # Other test modules may stub bridge_client; use the class services raised against.
+        BridgeClientError = sys.modules["smartthings_web.services"].BridgeClientError
+
+        speech = _descriptor(capability="speechSynthesis", command="speak",
+                             arguments=(_phrase_argument(),))
+        client = SimpleNamespace(
+            async_list_commands=AsyncMock(return_value=_catalog(speech)),
+            async_execute_command=AsyncMock(side_effect=BridgeClientError("command_execution_failed")),
+        )
+        hass = self._hass(object(), client)
+
+        with self.assertRaises(sys.modules["homeassistant.exceptions"].HomeAssistantError) as raised:
+            await async_handle_speak(
+                hass, SimpleNamespace(data=SPEAK_SCHEMA({"device_id": "dev_001", "phrase": "hi"}))
+            )
+        self.assertIn("speak", str(raised.exception))
+        self.assertNotIsInstance(raised.exception, BridgeClientError)
+
+
 if __name__ == "__main__":
     unittest.main()

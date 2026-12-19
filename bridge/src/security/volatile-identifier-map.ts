@@ -16,6 +16,7 @@ const SEMANTIC_IDENTIFIER_ROLES = new Set([
   "cvroom",
   "drivingstatus",
   "freezer",
+  "geolocation",
   "hca.main",
   "icemaker",
   "icemaker-02",
