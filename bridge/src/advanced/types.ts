@@ -16,7 +16,8 @@ export type AdvancedEndpointCategory =
   | "find_geolocation"
   | "location_modes"
   | "location_mode_write"
-  | "rule_write";
+  | "rule_write"
+  | "hub_action";
 
 export interface AdvancedDeviceRow extends Record<string, unknown> {
   deviceId: string;

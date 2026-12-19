@@ -1,4 +1,5 @@
 import { parseColorArgumentSchema } from "../advanced/color-argument.js";
+import { hubInfoFromAdvanced, storedHubInfo, type BridgeHubInfo } from "./hub-info.js";
 import { normalizeLocationArmState } from "./location-arm-state.js";
 import type { SanitizedCaptureRecord } from "./capture-store.js";
 import { decodeSocketIoTextFrame } from "../inspector/socketio-decoder.js";
@@ -97,6 +98,8 @@ export interface BridgeAdvancedDeviceMetadata {
   group?: boolean;
   preferenceKeys?: string[];
   sensorCategories?: Record<string, string[]>;
+  /** Allowlisted hub facts; only on hub devices. */
+  hub?: BridgeHubInfo;
 }
 
 export interface BridgeDevice {
@@ -2384,6 +2387,7 @@ function advancedDeviceMetadata(
     ? Object.keys(preferences).filter((key) => safeToken(key)).sort()
     : [];
   const sensorCategories = Array.isArray(row.components) ? advancedSensorCategories(row.components, normalizeAdvancedAlias) : {};
+  const hub = hubInfoFromAdvanced(row.hub);
   const metadata: BridgeAdvancedDeviceMetadata = {
     ...(ownerId ? { ownerId } : {}),
     ...(profileId ? { profileId } : {}),
@@ -2396,7 +2400,8 @@ function advancedDeviceMetadata(
     ...(restricted === undefined ? {} : { restricted }),
     ...(group === undefined ? {} : { group }),
     ...(preferenceKeys.length > 0 ? { preferenceKeys } : {}),
-    ...(Object.keys(sensorCategories).length > 0 ? { sensorCategories } : {})
+    ...(Object.keys(sensorCategories).length > 0 ? { sensorCategories } : {}),
+    ...(hub ? { hub } : {})
   };
   return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
@@ -3455,6 +3460,8 @@ function parseStoredAdvancedMetadata(
   if (childDeviceIds === null || preferenceKeys === null) return null;
   const sensorCategories = storedSensorCategories(row.sensorCategories);
   if (row.sensorCategories !== undefined && sensorCategories === undefined) return null;
+  const hub = storedHubInfo(row.hub);
+  if (hub === null) return null;
   return {
     ...(ownerId ? { ownerId } : {}),
     ...(profileId ? { profileId } : {}),
@@ -3467,7 +3474,8 @@ function parseStoredAdvancedMetadata(
     ...(typeof restricted === "boolean" ? { restricted } : {}),
     ...(typeof group === "boolean" ? { group } : {}),
     ...(preferenceKeys ? { preferenceKeys } : {}),
-    ...(sensorCategories ? { sensorCategories } : {})
+    ...(sensorCategories ? { sensorCategories } : {}),
+    ...(hub ? { hub } : {})
   };
 }
 

@@ -69,6 +69,10 @@ export const advancedEndpoints = {
     `${ADVANCED_PREFIXES[prefix]}/rules/execute/${pathToken(ruleId, "invalid_rule_id")}?locationId=${
       pathToken(locationId, "invalid_location_id")
     }`,
+  hubPing: (hubId: string, prefix: AdvancedPrefix): string =>
+    `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/util/ping`,
+  hubReboot: (hubId: string, prefix: AdvancedPrefix): string =>
+    `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/util/reboot`,
   // Find (tag) positions served by the Advanced proxy; one device per request.
   findGeolocations: (deviceId: string): string =>
     `${ADVANCED_CLIENT_V1}/chaser/geolocations?deviceId=${pathToken(deviceId, "invalid_device_id")}`,

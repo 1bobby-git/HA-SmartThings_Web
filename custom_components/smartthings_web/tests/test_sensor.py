@@ -105,6 +105,7 @@ class SmartThingsWebEntity:
 
 
 entity_module.SmartThingsWebEntity = SmartThingsWebEntity  # type: ignore[attr-defined]
+entity_module.SmartThingsWebDeviceEntity = type("SmartThingsWebDeviceEntity", (), {})  # type: ignore[attr-defined]
 entity_module.device_info_for = lambda *_args, **_kwargs: {}  # type: ignore[attr-defined]
 entity_module.device_icon_for = (  # type: ignore[attr-defined]
     lambda device: "mdi:fridge" if device.device_type == "refrigerator" else None

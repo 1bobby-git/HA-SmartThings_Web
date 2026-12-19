@@ -433,6 +433,26 @@ describe("DeviceStore Advanced primary inventory", () => {
     }
   });
 
+  test("keeps allowlisted hub facts on hub devices", () => {
+    const store = new DeviceStore();
+    store.observeAdvancedInventorySnapshot({
+      locations: [{ locationId: "loc_001", name: "Home" }],
+      rooms: [],
+      devices: [{
+        deviceId: "dev_001", locationId: "loc_001", type: "HUB",
+        hub: { firmwareVersion: "000.057.00010", hubData: {
+          hardwareType: "V3_HUB", zigbeeChannel: 20, serialNumber: "SERIAL", macAddress: "aa:bb:cc:dd:ee:ff",
+          zigbeeRadioEnabled: true, zigbeeRadioFunctional: true } }
+      }]
+    });
+    const device = store.snapshot().devices[0]!;
+    expect(device.advanced?.hub).toEqual({
+      firmwareVersion: "000.057.00010", hardwareType: "V3_HUB", zigbeeChannel: 20, zigbeeRadio: "ok"
+    });
+    expect(JSON.stringify(device)).not.toContain("SERIAL");
+    store.close();
+  });
+
   test("retains redacted Advanced relationship and classification metadata", () => {
     const store = new DeviceStore();
     store.observeAdvancedInventorySnapshot({

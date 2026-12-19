@@ -32,7 +32,7 @@ import {
 } from "./location-automation-command.js";
 
 export interface SafeCommandRequest {
-  targetType: "device" | "scene" | "location" | "rule";
+  targetType: "device" | "scene" | "location" | "rule" | "hub";
   targetId: string;
   deviceId?: string;
   component?: string;
@@ -253,6 +253,11 @@ interface SafeCommandServiceOptions {
   /** Browser identity: cached proof must not cross a keeper/session replacement. */
   lightDispatchScope?: () => unknown;
   resync: (request?: CommandResyncRequest) => Promise<CommandResyncEvidence | undefined>;
+  /** Hub Ping/Reboot through Advanced; absent means unsupported. */
+  hubActions?: {
+    ping(hubDeviceId: string): Promise<void>;
+    reboot(hubDeviceId: string): Promise<void>;
+  };
   /** Location modes and rules; absent means those commands are unsupported. */
   locationAutomation?: LocationAutomationCommands;
   onLocationDiagnostic?: (diagnostic: {
@@ -494,6 +499,7 @@ export class SafeCommandService {
     const locationNames = Object.fromEntries(
       (snapshot?.locations ?? []).map((location) => [location.id, location.name])
     );
+    if (request.targetType === "hub") return await this.#executeHubAction(request);
     if (request.targetType === "rule" ||
         (request.targetType === "location" && request.command === "setMode")) {
       return await this.#executeLocationAutomation(request);
@@ -1153,6 +1159,26 @@ export class SafeCommandService {
     );
   }
 
+  async #executeHubAction(request: SafeCommandRequest): Promise<SafeCommandResult> {
+    const actions = this.options.hubActions;
+    if (!actions) throw new SafeCommandError("unsupported_command");
+    const device = this.options.devices.device(request.targetId);
+    if (!device?.advanced?.hub) throw new SafeCommandError("device_not_found");
+    try {
+      if (request.command === "ping") await actions.ping(request.targetId);
+      else if (request.command === "reboot") await actions.reboot(request.targetId);
+      else throw new SafeCommandError("unsupported_command");
+    } catch (error) {
+      if (error instanceof SafeCommandError) throw error;
+      throw new SafeCommandError("command_execution_failed");
+    }
+    const sequence = this.options.devices.currentSequence();
+    // A ping's answer is itself the proof; a reboot's effect cannot be read back.
+    return request.command === "ping"
+      ? confirmed(request.clientRequestId, sequence, "advanced_read", "advanced")
+      : acceptedUnconfirmed(request.clientRequestId, sequence, "advanced");
+  }
+
   async #executeLocationAutomation(request: SafeCommandRequest): Promise<SafeCommandResult> {
     const commands = this.options.locationAutomation;
     if (!commands) throw new SafeCommandError("unsupported_command");
@@ -1298,7 +1324,12 @@ function validateRequest(input: unknown): SafeCommandRequest {
   const keys = Object.keys(input);
   if ("targetType" in input || "targetId" in input) {
     if (keys.some((key) => !newRequestKeys.includes(key as (typeof newRequestKeys)[number]))) throw new SafeCommandError("unknown_key");
-    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location" && input.targetType !== "rule") throw new SafeCommandError("unsupported_command");
+    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location" && input.targetType !== "rule" && input.targetType !== "hub") throw new SafeCommandError("unsupported_command");
+    if (input.targetType === "hub") {
+      if (typeof input.targetId !== "string" || !devicePattern.test(input.targetId) ||
+          (input.command !== "ping" && input.command !== "reboot")) throw new SafeCommandError("unsupported_command");
+      if (!Array.isArray(input.arguments) || input.arguments.length !== 0) throw new SafeCommandError("invalid_arguments");
+    }
     if (typeof input.targetId !== "string" || !targetPattern.test(input.targetId)) throw new SafeCommandError("invalid_device_id");
     if ((input.targetType === "scene" || input.targetType === "rule") && !input.targetId.startsWith("identifier_")) throw new SafeCommandError("unsupported_command");
     if (input.targetType === "rule" && input.command !== "enable" && input.command !== "disable" && input.command !== "execute") throw new SafeCommandError("unsupported_command");

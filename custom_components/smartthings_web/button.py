@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .hub import async_hub_action, hub_info
 from .location_automation import RuleButtonLogic, location_rules
 from . import SmartThingsWebConfigEntry
 from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
@@ -67,6 +68,14 @@ async def async_setup_entry(
                 if unique_id not in known:
                     known.add(unique_id)
                     entities.append(SmartThingsWebCommandButton(runtime, device, command))
+        for device in runtime.inventory.devices.values():
+            if device.location_id != runtime.location_id or hub_info(device) is None:
+                continue
+            for action in ("ping", "reboot"):
+                hub_key = f"{device.device_id}_hub_{action}"
+                if hub_key not in known:
+                    known.add(hub_key)
+                    entities.append(SmartThingsWebHubButton(runtime, device, action))
         for rule in location_rules(runtime):
             rule_key = f"rule_{rule.rule_id}_run"
             if rule_key not in known:
@@ -232,3 +241,25 @@ class SmartThingsWebVehicleHvacButton(SmartThingsWebDeviceEntity, ButtonEntity):
 
 class SmartThingsWebRuleButton(RuleButtonLogic, ButtonEntity):
     """Runs one SmartThings automation rule's actions now."""
+
+
+class SmartThingsWebHubButton(SmartThingsWebDeviceEntity, ButtonEntity):
+    """Ping or reboot a SmartThings hub, as the Advanced web's hub page does."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice, action: str) -> None:
+        self.action = action
+        super().__init__(runtime, device, f"hub_{action}", None)
+        self._attr_translation_key = f"hub_{action}"
+        self._attr_icon = "mdi:restart" if action == "reboot" else "mdi:lan-check"
+        # A reboot takes every hub-connected device offline for a while.
+        self._attr_entity_registry_enabled_default = action != "reboot"
+
+    @property
+    def available(self) -> bool:
+        # Ping is how a user checks an unreachable hub, so it never waits for "online".
+        return hub_info(self.runtime.inventory.devices.get(self.device_id)) is not None
+
+    async def async_press(self) -> None:
+        await async_hub_action(self.runtime, self.device_id, self.action)

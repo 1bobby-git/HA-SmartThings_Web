@@ -185,7 +185,8 @@ const NO_LOGIN_RECOVERY_ENDPOINTS: ReadonlySet<AdvancedEndpointCategory> = new S
   "rules",
   "location_modes",
   "location_mode_write",
-  "rule_write"
+  "rule_write",
+  "hub_action"
 ]);
 
 function knownNotSent(result: BrowserFetchResult): boolean {

@@ -26,6 +26,7 @@ from .models import (
     BridgeCommandOmission,
     BridgeCommandResult,
     BridgeDevice,
+    BridgeHubInfo,
     BridgeInventory,
     BridgeLocationAutomation,
     BridgeLocationMode,
@@ -1140,14 +1141,65 @@ def _parse_advanced_metadata(raw: Any) -> BridgeAdvancedDeviceMetadata | None:
     if execution_context not in {"CLOUD", "LOCAL"}:
         execution_context = None
     sensor_categories = _parse_sensor_categories(raw.get("sensorCategories"))
-    if owner_id is None and parent_device_id is None and execution_context is None and not sensor_categories:
+    hub = _parse_hub_info(raw.get("hub"))
+    if (
+        owner_id is None and parent_device_id is None and execution_context is None
+        and not sensor_categories and hub is None
+    ):
         return None
     return BridgeAdvancedDeviceMetadata(
         owner_id=owner_id,
         parent_device_id=parent_device_id,
         execution_context=execution_context,
         sensor_categories=sensor_categories,
+        hub=hub,
     )
+
+
+_HUB_TEXT = re.compile(r"^[A-Za-z0-9 ._:+()/-]{1,64}$")
+_HUB_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+_HUB_PROTOCOLS = ("zigbee", "zwave", "thread", "matter", "lan")
+_HUB_RADIO_STATES = {"ok", "failed", "disabled"}
+
+
+def _parse_hub_info(raw: Any) -> BridgeHubInfo | None:
+    """Parse the Bridge's allowlisted hub facts; anything else is ignored."""
+    if not isinstance(raw, dict):
+        return None
+
+    def text(key: str) -> str | None:
+        value = raw.get(key)
+        return value if isinstance(value, str) and _HUB_TEXT.fullmatch(value) else None
+
+    def radio(key: str) -> str | None:
+        value = raw.get(key)
+        return value if value in _HUB_RADIO_STATES else None
+
+    channel = raw.get("zigbeeChannel")
+    availability_raw = raw.get("availability")
+    availability = tuple(
+        (protocol, availability_raw[protocol])
+        for protocol in _HUB_PROTOCOLS
+        if isinstance(availability_raw, dict)
+        and isinstance(availability_raw.get(protocol), str)
+        and _HUB_TOKEN.fullmatch(availability_raw[protocol])
+    )
+    info = BridgeHubInfo(
+        firmware_version=text("firmwareVersion"),
+        hardware_type=text("hardwareType"),
+        zigbee_channel=(
+            channel
+            if isinstance(channel, int) and not isinstance(channel, bool) and 11 <= channel <= 26
+            else None
+        ),
+        zigbee_firmware=text("zigbeeFirmware"),
+        zwave_region=text("zwaveRegion"),
+        zwave_version=text("zwaveVersion"),
+        zigbee_radio=radio("zigbeeRadio"),
+        zwave_radio=radio("zwaveRadio"),
+        availability=availability,
+    )
+    return None if info == BridgeHubInfo() else info
 
 
 def _parse_sensor_categories(raw: Any) -> tuple[tuple[str, tuple[str, ...]], ...]:

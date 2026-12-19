@@ -62,6 +62,7 @@
   },
   "entity": {
     "sensor": {
+      "hub_firmware": { "name": "Hub firmware" },
       "vehicle_battery_level": { "name": "Vehicle battery" },
       "vehicle_charging_remain_time": { "name": "Charging time remaining" },
       "vehicle_charging_detail": { "name": "Charging detail" },
@@ -166,7 +167,9 @@
       "vehicle_hvac_remote_on": { "name": "Start climate" },
       "vehicle_hvac_remote_off": { "name": "Stop climate" },
       "refresh": { "name": "Refresh" },
-      "rule_run": { "name": "Run {rule}" }
+      "rule_run": { "name": "Run {rule}" },
+      "hub_ping": { "name": "Ping hub" },
+      "hub_reboot": { "name": "Reboot hub" }
     },
     "select": {
       "location_mode": { "name": "Location mode" }

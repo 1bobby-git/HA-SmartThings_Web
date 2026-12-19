@@ -62,6 +62,7 @@
   },
   "entity": {
     "sensor": {
+      "hub_firmware": { "name": "허브 펌웨어" },
       "vehicle_battery_level": { "name": "배터리" },
       "vehicle_charging_remain_time": { "name": "충전 잔여 시간" },
       "vehicle_charging_detail": { "name": "충전 상세" },
@@ -166,7 +167,9 @@
       "vehicle_hvac_remote_on": { "name": "공조/시동 켜기" },
       "vehicle_hvac_remote_off": { "name": "공조/시동 끄기" },
       "refresh": { "name": "새로고침" },
-      "rule_run": { "name": "{rule} 실행" }
+      "rule_run": { "name": "{rule} 실행" },
+      "hub_ping": { "name": "허브 Ping" },
+      "hub_reboot": { "name": "허브 재부팅" }
     },
     "select": {
       "location_mode": { "name": "위치 모드" }

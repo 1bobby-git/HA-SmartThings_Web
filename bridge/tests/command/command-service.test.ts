@@ -4970,3 +4970,40 @@ describe("SafeCommandService location modes and rules", () => {
       .rejects.toMatchObject({ code: "command_confirmation_timeout" });
   });
 });
+
+describe("SafeCommandService hub actions", () => {
+  const hubStore = () => {
+    const store = readyDeviceStore();
+    vi.spyOn(store, "device").mockImplementation((id: string) => id === "dev_001"
+      ? { id: "dev_001", advanced: { hub: { firmwareVersion: "1" } } } as never : undefined);
+    return store;
+  };
+  const make = (hubActions?: { ping: () => Promise<void>; reboot: () => Promise<void> }) => new SafeCommandService({
+    devices: hubStore(), status: connectedStatus(), executor: {}, timeoutMs: 300, resync: async () => undefined,
+    ...(hubActions ? { hubActions } : {})
+  });
+
+  test("ping is confirmed by its answer and reboot is only accepted", async () => {
+    const actions = { ping: vi.fn(async () => {}), reboot: vi.fn(async () => {}) };
+    const service = make(actions);
+    await expect(service.execute({ targetType: "hub", targetId: "dev_001", command: "ping", arguments: [],
+      clientRequestId: "hub_ping_00001" })).resolves.toMatchObject({ status: "confirmed", confirmation: "advanced_read" });
+    await expect(service.execute({ targetType: "hub", targetId: "dev_001", command: "reboot", arguments: [],
+      clientRequestId: "hub_reboot_0001" })).resolves.toMatchObject({ status: "accepted_unconfirmed" });
+    expect(actions.reboot).toHaveBeenCalledOnce();
+  });
+
+  test("rejects non-hubs, unknown actions and failed pings", async () => {
+    const actions = { ping: vi.fn(async () => { throw new Error("offline"); }), reboot: vi.fn(async () => {}) };
+    const service = make(actions);
+    await expect(service.execute({ targetType: "hub", targetId: "dev_002", command: "ping", arguments: [],
+      clientRequestId: "hub_ping_00002" })).rejects.toMatchObject({ code: "device_not_found" });
+    await expect(service.execute({ targetType: "hub", targetId: "dev_001", command: "factoryReset", arguments: [],
+      clientRequestId: "hub_bad_000001" })).rejects.toMatchObject({ code: "unsupported_command" });
+    await expect(service.execute({ targetType: "hub", targetId: "dev_001", command: "ping", arguments: [],
+      clientRequestId: "hub_ping_00003" })).rejects.toMatchObject({ code: "command_execution_failed" });
+    await expect(make().execute({ targetType: "hub", targetId: "dev_001", command: "reboot", arguments: [],
+      clientRequestId: "hub_reboot_0002" })).rejects.toMatchObject({ code: "unsupported_command" });
+    expect(actions.reboot).not.toHaveBeenCalled();
+  });
+});

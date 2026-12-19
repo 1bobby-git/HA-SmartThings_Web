@@ -84,6 +84,7 @@ import { LocationAutomationPoller, type LocationAutomationPart } from "./state/l
 import { LocationAutomationStore } from "./state/location-automation-store.js";
 import { LocationAutomationWriter } from "./advanced/location-automation-writer.js";
 import { LocationAutomationCommands } from "./command/location-automation-command.js";
+import { HubActions } from "./advanced/hub-actions.js";
 import { LocationRealtimeAdapter } from "./realtime/location-realtime-adapter.js";
 import {
   ProtocolIntegrityStore,
@@ -126,7 +127,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.87";
+const bridgeVersion = "1.8.88";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -520,6 +521,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         )
     }
   );
+  const hubActions = new HubActions(authenticatedSession);
   // Location modes and rules: in memory only, published with identifier_ aliases.
   const locationAutomations = new LocationAutomationStore((raw) => aliases.alias("identifier", raw));
   const locationAutomationEnabled = deps.config.locationAutomationEnabled ?? true;
@@ -539,6 +541,20 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     status,
     executor: commandExecutor,
     ...(locationAutomationEnabled ? { locationAutomation: locationAutomationCommands } : {}),
+    hubActions: {
+      ping: async (alias) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        if (!raw) throw new Error("hub_identifier_unavailable");
+        const elapsedMs = await hubActions.ping(raw);
+        log.info(`hub_action:ping:ok:elapsed_ms_${elapsedMs}`);
+      },
+      reboot: async (alias) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        if (!raw) throw new Error("hub_identifier_unavailable");
+        await hubActions.reboot(raw);
+        log.info("hub_action:reboot:accepted");
+      }
+    },
     timeoutMs: deps.config.commandConfirmationTimeoutMs ?? 30_000,
     ...(deps.config.statusRecheckEnabled === false ? {} : { resyncAfterMs: 250 }),
     resync: refreshCommandSnapshot,

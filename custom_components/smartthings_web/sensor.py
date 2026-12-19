@@ -21,7 +21,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SmartThingsWebConfigEntry
-from .entity import SmartThingsWebEntity, device_icon_for, migrate_entity_original_name
+from .entity import SmartThingsWebDeviceEntity, SmartThingsWebEntity, device_icon_for, migrate_entity_original_name
+from .hub import hub_attributes, hub_info
 from .models import (
     BridgeDevice,
     BridgeState,
@@ -276,6 +277,9 @@ async def async_setup_entry(
                             name_override=name_override,
                         )
                     )
+            if hub_info(device) is not None and f"{device.device_id}_hub_firmware" not in known:
+                known.add(f"{device.device_id}_hub_firmware")
+                entities.append(SmartThingsWebHubFirmwareSensor(runtime, device))
         if entities:
             async_add_entities(entities)
 
@@ -371,3 +375,28 @@ def _vehicle_description(vehicle: VehicleSensor) -> SensorDescription:
         vehicle.default_unit,
         EntityCategory.DIAGNOSTIC if vehicle.diagnostic else None,
     )
+
+
+class SmartThingsWebHubFirmwareSensor(SmartThingsWebDeviceEntity, SensorEntity):
+    """Hub firmware, with radio and protocol facts the Advanced web shows."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "hub_firmware"
+    _attr_icon = "mdi:router-network"
+
+    def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice) -> None:
+        super().__init__(runtime, device, "hub_firmware", None)
+
+    @property
+    def available(self) -> bool:
+        return hub_info(self.runtime.inventory.devices.get(self.device_id)) is not None
+
+    @property
+    def native_value(self) -> str | None:
+        info = hub_info(self.runtime.inventory.devices.get(self.device_id))
+        return info.firmware_version if info is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        info = hub_info(self.runtime.inventory.devices.get(self.device_id))
+        return hub_attributes(info) if info is not None else {}

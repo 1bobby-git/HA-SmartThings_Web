@@ -48,6 +48,21 @@ class BridgeDevicePresentation:
 
 
 @dataclass(frozen=True)
+class BridgeHubInfo:
+    """Allowlisted SmartThings hub facts (no serial, EUI, MAC, IP or Wi-Fi)."""
+
+    firmware_version: str | None = None
+    hardware_type: str | None = None
+    zigbee_channel: int | None = None
+    zigbee_firmware: str | None = None
+    zwave_region: str | None = None
+    zwave_version: str | None = None
+    zigbee_radio: str | None = None
+    zwave_radio: str | None = None
+    availability: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class BridgeAdvancedDeviceMetadata:
     """Allowlisted Advanced identity metadata used for safe canonicalization."""
 
@@ -56,6 +71,7 @@ class BridgeAdvancedDeviceMetadata:
     execution_context: str | None = None
     linked_device_ids: tuple[str, ...] = ()
     sensor_categories: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    hub: BridgeHubInfo | None = None
 
 
 @dataclass(frozen=True)
