@@ -3,6 +3,7 @@ import {
   ADVANCED_DEVICES_NEXT_PAGE_QUERY,
   advancedEndpoints
 } from "./endpoints.js";
+import { parseInstalledApps, parseLocationInfo, type InstalledAppsPage, type LocationInfo } from "./location-info.js";
 import { parseDeviceHistory, parseDevicePreferences, type DeviceHistoryEvent, type DevicePreference } from "./device-reads.js";
 import { parseFindGeolocation, type FindGeolocation } from "./find-geolocation.js";
 import {
@@ -161,6 +162,18 @@ export class AdvancedInventoryAdapter {
     return this.session.request({ endpoint: "history", method: "GET",
       path: withQuery(advancedEndpoints.deviceHistory(), { deviceId, locationId }),
       timeoutMs: 15_000, keeperOnly: true }, (value) => parseDeviceHistory(value, limit));
+  }
+
+  /** One location's details; on demand only. */
+  readLocationInfo(locationId: string): Promise<LocationInfo> {
+    return this.session.request({ endpoint: "locations", method: "GET",
+      path: advancedEndpoints.location(locationId), timeoutMs: 10_000, keeperOnly: true }, parseLocationInfo);
+  }
+
+  /** First page of a location's installed apps; on demand only. */
+  readInstalledApps(locationId: string): Promise<InstalledAppsPage> {
+    return this.session.request({ endpoint: "installed_apps", method: "GET",
+      path: advancedEndpoints.installedApps(locationId), timeoutMs: 15_000, keeperOnly: true }, parseInstalledApps);
   }
 
   /** Titled preference definitions with current values; on demand only. */

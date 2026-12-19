@@ -1,5 +1,5 @@
 {
-  "bridge_version": "1.8.90",
+  "bridge_version": "1.8.91",
   "protocol_version": 7,
   "playwright_version": "1.65.0",
   "expected_chromium_version": "158.0.8127.18",

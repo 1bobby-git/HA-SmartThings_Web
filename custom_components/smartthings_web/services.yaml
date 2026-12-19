@@ -186,3 +186,9 @@ get_device_preferences:
       selector:
         device:
           integration: smartthings_web
+get_location_info:
+  name: Get location info
+  description: Return each configured SmartThings location's details (name, country, time zone, temperature scale, coordinates, geofence radius), read now from SmartThings Advanced.
+list_installed_apps:
+  name: List installed apps
+  description: Return the SmartThings apps installed in each configured location (name, type, status, dates), read now from SmartThings Advanced.

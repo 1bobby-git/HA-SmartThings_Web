@@ -21,7 +21,9 @@ from .const import (
     SERVICE_EXECUTE_COMMAND,
     SERVICE_GET_DEVICE_HISTORY,
     SERVICE_GET_DEVICE_PREFERENCES,
+    SERVICE_GET_LOCATION_INFO,
     SERVICE_LIST_COMMANDS,
+    SERVICE_LIST_INSTALLED_APPS,
     SERVICE_RECONNECT_REALTIME,
     SERVICE_REFRESH_DEVICE,
     SERVICE_RELOAD_INVENTORY,
@@ -201,6 +203,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 DEVICE_PREFERENCES_SCHEMA,
             ),
             (
+                SERVICE_GET_LOCATION_INFO,
+                async_handle_get_location_info,
+                EMPTY_SCHEMA,
+            ),
+            (
+                SERVICE_LIST_INSTALLED_APPS,
+                async_handle_list_installed_apps,
+                EMPTY_SCHEMA,
+            ),
+            (
                 SERVICE_LIST_COMMANDS,
                 async_handle_list_commands,
                 LIST_COMMANDS_SCHEMA,
@@ -235,7 +247,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             if callable(has_service) and has_service(DOMAIN, service):
                 continue
             kwargs: dict[str, Any] = {}
-            if service in {SERVICE_LIST_COMMANDS, SERVICE_GET_DEVICE_HISTORY, SERVICE_GET_DEVICE_PREFERENCES}:
+            if service in {
+                SERVICE_LIST_COMMANDS,
+                SERVICE_GET_DEVICE_HISTORY,
+                SERVICE_GET_DEVICE_PREFERENCES,
+                SERVICE_GET_LOCATION_INFO,
+                SERVICE_LIST_INSTALLED_APPS,
+            }:
                 kwargs["supports_response"] = _supports_response_only()
             register(
                 DOMAIN,
@@ -394,6 +412,46 @@ async def async_handle_get_device_preferences(
     except BridgeClientError as err:
         _raise_bridge_error("get_device_preferences", err)
     return {"device_id": device_id, "preferences": preferences}
+
+
+def _location_runtimes(hass: HomeAssistant) -> list[Any]:
+    """One runtime per configured SmartThings location."""
+    runtimes: list[Any] = []
+    seen: set[str] = set()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        runtime = getattr(entry, "runtime_data", None)
+        location_id = getattr(runtime, "location_id", None)
+        if runtime is None or getattr(runtime, "client", None) is None or not isinstance(location_id, str):
+            continue
+        if location_id in seen:
+            continue
+        seen.add(location_id)
+        runtimes.append(runtime)
+    return runtimes
+
+
+async def async_handle_get_location_info(hass: HomeAssistant, _call: ServiceCall) -> dict[str, Any]:
+    """Return each configured location's SmartThings details, read now."""
+    locations = []
+    for runtime in _location_runtimes(hass):
+        try:
+            info = await runtime.client.async_get_location_info(runtime.location_id)
+        except BridgeClientError as err:
+            _raise_bridge_error("get_location_info", err)
+        locations.append({"location_id": runtime.location_id, **info})
+    return {"locations": locations}
+
+
+async def async_handle_list_installed_apps(hass: HomeAssistant, _call: ServiceCall) -> dict[str, Any]:
+    """Return the SmartThings apps installed in each configured location, read now."""
+    locations = []
+    for runtime in _location_runtimes(hass):
+        try:
+            apps, truncated = await runtime.client.async_list_installed_apps(runtime.location_id)
+        except BridgeClientError as err:
+            _raise_bridge_error("list_installed_apps", err)
+        locations.append({"location_id": runtime.location_id, "installed_apps": apps, "truncated": truncated})
+    return {"locations": locations}
 
 
 async def async_handle_speak(hass: HomeAssistant, call: ServiceCall) -> None:

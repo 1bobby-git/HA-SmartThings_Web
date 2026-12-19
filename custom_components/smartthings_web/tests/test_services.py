@@ -120,6 +120,8 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "get_device_history",
                 "get_device_preferences",
+                "get_location_info",
+                "list_installed_apps",
                 "list_commands",
                 "speak",
                 "vehicle_hvac_start",
@@ -172,6 +174,34 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["preferences"], [{"name": "mode", "value": "fast"}])
         with self.assertRaises(Exception):
             registrations["get_device_history"][1]({"device_id": "dev_001", "limit": 50})
+
+    async def test_location_info_and_installed_apps_cover_each_location_once(self) -> None:
+        registrations: dict[str, object] = {}
+        services = SimpleNamespace(
+            has_service=lambda _domain, _service: False,
+            async_register=lambda _domain, service, handler, schema, **kwargs: registrations.__setitem__(
+                service, (handler, kwargs)
+            ),
+        )
+        client = SimpleNamespace(
+            async_get_location_info=AsyncMock(return_value={"name": "Home", "timeZoneId": "Asia/Seoul"}),
+            async_list_installed_apps=AsyncMock(return_value=([{"displayName": "Weather"}], False)),
+        )
+        runtime = SimpleNamespace(client=client, location_id="loc_001")
+        hass = SimpleNamespace(
+            services=services,
+            config_entries=SimpleNamespace(async_entries=lambda _domain: [
+                SimpleNamespace(runtime_data=runtime), SimpleNamespace(runtime_data=runtime)]),
+        )
+        await async_setup_services(hass)
+        handler, kwargs = registrations["get_location_info"]
+        self.assertEqual(kwargs["supports_response"], "only")
+        self.assertEqual(await handler(SimpleNamespace(data={})), {"locations": [
+            {"location_id": "loc_001", "name": "Home", "timeZoneId": "Asia/Seoul"}]})
+        handler, _kwargs = registrations["list_installed_apps"]
+        self.assertEqual(await handler(SimpleNamespace(data={})), {"locations": [
+            {"location_id": "loc_001", "installed_apps": [{"displayName": "Weather"}], "truncated": False}]})
+        client.async_get_location_info.assert_awaited_once_with("loc_001")
 
     async def test_setup_registers_awaitable_service_handlers_with_response_dicts(self) -> None:
         registrations: dict[str, object] = {}

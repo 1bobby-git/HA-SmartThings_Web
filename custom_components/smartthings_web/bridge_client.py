@@ -260,6 +260,28 @@ class SmartThingsWebBridgeClient:
         )
         return _parse_device_read(raw, device_id, "events", _HISTORY_KEYS)
 
+    async def async_get_location_info(self, location_id: str) -> dict[str, Any]:
+        """Read one location's SmartThings details through the Bridge, now."""
+        if not _LOCATION_ALIAS.fullmatch(location_id):
+            raise BridgeClientError("invalid_location_id")
+        raw = await self._request_json(
+            "GET", f"/api/v1/locations/info?locationId={location_id}", auth=True
+        )
+        location = raw.get("location")
+        if raw.get("schemaVersion") != 1 or raw.get("locationId") != location_id or not isinstance(location, dict):
+            raise BridgeClientError("bridge_response_invalid")
+        return {key: _device_read_value(location[key]) for key in _LOCATION_KEYS if key in location}
+
+    async def async_list_installed_apps(self, location_id: str) -> tuple[list[dict[str, Any]], bool]:
+        """Read one location's installed SmartThings apps through the Bridge, now."""
+        if not _LOCATION_ALIAS.fullmatch(location_id):
+            raise BridgeClientError("invalid_location_id")
+        raw = await self._request_json(
+            "GET", f"/api/v1/locations/installed-apps?locationId={location_id}", auth=True
+        )
+        apps = _parse_device_read(raw, location_id, "installedApps", _APP_KEYS, "locationId")
+        return apps, raw.get("truncated") is True
+
     async def async_get_device_preferences(self, device_id: str) -> list[dict[str, Any]]:
         """Read one device's SmartThings settings (preferences) through the Bridge, now."""
         if not _DEVICE_ALIAS.fullmatch(device_id):
@@ -516,6 +538,14 @@ class ReadOnlyBridgeClient:
         """Reading settings changes nothing, so read-only entries may do it."""
         return await self._client.async_get_device_preferences(device_id)
 
+    async def async_get_location_info(self, location_id: str) -> dict[str, Any]:
+        """Reading location details changes nothing."""
+        return await self._client.async_get_location_info(location_id)
+
+    async def async_list_installed_apps(self, location_id: str) -> tuple[list[dict[str, Any]], bool]:
+        """Listing installed apps changes nothing."""
+        return await self._client.async_list_installed_apps(location_id)
+
     async def async_execute_switch(
         self,
         device_id: str,
@@ -548,6 +578,12 @@ class ReadOnlyBridgeClient:
 
 
 _HISTORY_KEYS = {"time", "component", "capability", "attribute", "value", "unit", "text"}
+_LOCATION_ALIAS = re.compile(r"^loc_[A-Za-z0-9]{3,64}$")
+_LOCATION_KEYS = {
+    "name", "countryCode", "timeZoneId", "locale", "temperatureScale",
+    "latitude", "longitude", "regionRadius",
+}
+_APP_KEYS = {"displayName", "type", "status", "classifications", "createdDate", "lastUpdatedDate"}
 _PREFERENCE_KEYS = {"name", "title", "description", "type", "value", "defaultValue", "range", "options"}
 
 
@@ -556,6 +592,10 @@ def _device_read_value(value: Any) -> Any:
         return value
     if isinstance(value, str) and len(value) <= 1024:
         return value
+    if isinstance(value, list) and len(value) <= 10 and all(
+        isinstance(item, str) and len(item) <= 64 for item in value
+    ):
+        return list(value)
     if isinstance(value, dict) and len(value) <= 50 and all(
         isinstance(key, str) and isinstance(item, str) and len(item) <= 255 for key, item in value.items()
     ):
@@ -564,11 +604,11 @@ def _device_read_value(value: Any) -> Any:
 
 
 def _parse_device_read(
-    raw: dict[str, Any], device_id: str, field_name: str, keys: set[str]
+    raw: dict[str, Any], device_id: str, field_name: str, keys: set[str], id_key: str = "deviceId"
 ) -> list[dict[str, Any]]:
-    """Keep only the Bridge's documented fields of an on-demand device read."""
+    """Keep only the Bridge's documented fields of an on-demand device or location read."""
     items = raw.get(field_name)
-    if raw.get("schemaVersion") != 1 or raw.get("deviceId") != device_id or not isinstance(items, list):
+    if raw.get("schemaVersion") != 1 or raw.get(id_key) != device_id or not isinstance(items, list):
         raise BridgeClientError("bridge_response_invalid")
     result = []
     for item in items[:100]:

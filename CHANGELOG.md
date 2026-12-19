@@ -1,3 +1,10 @@
+## 1.8.91
+
+- 통합: 새 서비스 `smartthings_web.get_location_info`가 설정한 SmartThings 위치의 이름, 국가, 시간대, 언어, 온도 단위, 좌표, 위치 반경을 Advanced 웹의 Locations 화면과 같은 곳에서 바로 읽어 돌려줍니다. 좌표가 설정되지 않은 경우(0,0)는 빼고 돌려줍니다.
+- 통합: 새 서비스 `smartthings_web.list_installed_apps`가 위치에 설치된 SmartThings 앱의 이름, 종류, 상태, 분류, 설치·수정 날짜를 돌려줍니다. Advanced 웹의 Installed Apps 목록과 같으며, 첫 페이지보다 많으면 `truncated: true`로 알려 줍니다. 앱 ID, 소유자, 아이콘, 화면 플러그인 정보는 버립니다. 앱 삭제는 만들지 않았습니다.
+- Bridge: 두 서비스용으로 `GET /api/v1/locations/info`와 `GET /api/v1/locations/installed-apps`를 추가했습니다. 호출할 때만 읽고, 좌표는 로그에 남기지 않습니다.
+- 두 주소는 실제 계정에서 읽어 확인했습니다. Home Assistant에서는 확인하지 못했습니다. Bridge 앱과 HACS 통합 둘 다 1.8.91로 올려야 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.90
 
 - 통합: 새 서비스 `smartthings_web.get_device_history`가 기기의 최근 SmartThings 이벤트(최대 20개)를 Advanced 웹의 기기 Events 표와 같은 곳에서 바로 읽어 돌려줍니다. 시간, 컴포넌트, 기능, 속성, 값, 단위, 설명만 담습니다. HA를 끄고 있던 동안의 이벤트나 HA 엔티티가 없는 속성의 기록을 볼 때 쓸 수 있습니다.

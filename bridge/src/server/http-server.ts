@@ -46,6 +46,11 @@ export interface BridgeHttpServerOptions {
     history(deviceId: string, limit: number): Promise<unknown[]>;
     preferences(deviceId: string): Promise<unknown[]>;
   };
+  /** On-demand Advanced reads for one location alias; results are already redacted. */
+  locationReads?: {
+    info(locationId: string): Promise<unknown>;
+    installedApps(locationId: string): Promise<{ items: unknown[]; truncated: boolean }>;
+  };
   /** Location modes and rules, already aliased. */
   locationAutomations?: () => BridgeLocationAutomation[];
   maintenance?: {
@@ -234,6 +239,24 @@ async function handleBridgeApiRequest(
       return writeJson(response, 200, { schemaVersion: 1, deviceId: query.deviceId,
         ...(history ? { events: items } : { preferences: items }) });
     }
+    if (path === "/api/v1/locations/info" || path === "/api/v1/locations/installed-apps") {
+      if (method !== "GET") return writeError(response, 405, "method_not_allowed");
+      if (!options.locationReads) return writeError(response, 503, "location_reads_unavailable");
+      const query = validateLocationReadQuery(request.url);
+      if (!query.ok) return writeError(response, 400, query.error);
+      if (!options.devices.location(query.locationId)) return writeError(response, 404, "location_not_found");
+      try {
+        if (path === "/api/v1/locations/info") {
+          return writeJson(response, 200, { schemaVersion: 1, locationId: query.locationId,
+            location: await options.locationReads.info(query.locationId) });
+        }
+        const apps = await options.locationReads.installedApps(query.locationId);
+        return writeJson(response, 200, { schemaVersion: 1, locationId: query.locationId,
+          installedApps: apps.items, truncated: apps.truncated });
+      } catch {
+        return writeError(response, 502, "advanced_read_failed");
+      }
+    }
     if (path === "/api/v1/inventory") {
       if (method !== "GET") return writeError(response, 405, "method_not_allowed");
       const report = createHealthReport(options.store.getSnapshot());
@@ -268,6 +291,22 @@ function imageDeviceIdFromPath(path: string): string | undefined {
 type CatalogQueryResult =
   | { ok: true; deviceId: string }
   | { ok: false; error: "missing_device_id" | "duplicate_query_param" | "unknown_query_param" | "invalid_device_id" };
+
+type LocationReadQueryResult = { ok: true; locationId: string } | { ok: false; error: string };
+
+function validateLocationReadQuery(rawUrl: string | undefined): LocationReadQueryResult {
+  if (!rawUrl) return { ok: false, error: "missing_location_id" };
+  const url = new URL(rawUrl, "http://bridge.local");
+  for (const key of url.searchParams.keys()) {
+    if (key !== "locationId") return { ok: false, error: "unknown_query_param" };
+  }
+  const ids = url.searchParams.getAll("locationId");
+  if (ids.length !== 1) return { ok: false, error: ids.length ? "duplicate_query_param" : "missing_location_id" };
+  const locationId = ids[0]!;
+  return /^loc_[A-Za-z0-9]{3,64}$/u.test(locationId)
+    ? { ok: true, locationId }
+    : { ok: false, error: "invalid_location_id" };
+}
 
 type DeviceReadQueryResult =
   | { ok: true; deviceId: string; limit: number }

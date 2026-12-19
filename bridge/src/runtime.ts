@@ -127,7 +127,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.90";
+const bridgeVersion = "1.8.91";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -660,6 +660,18 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     devices,
     commands,
     locationAutomations: () => locationAutomations.snapshot(),
+    locationReads: {
+      info: async (alias) => {
+        const raw = volatileIdentifiers.rawLocationId(alias);
+        if (!raw) throw new Error("location_identifier_unavailable");
+        return redactor(await advancedInventory.readLocationInfo(raw));
+      },
+      installedApps: async (alias) => {
+        const raw = volatileIdentifiers.rawLocationId(alias);
+        if (!raw) throw new Error("location_identifier_unavailable");
+        return redactor(await advancedInventory.readInstalledApps(raw)) as { items: unknown[]; truncated: boolean };
+      }
+    },
     deviceReads: {
       history: async (alias, limit) => {
         const raw = volatileIdentifiers.rawDeviceId(alias);

@@ -643,6 +643,39 @@ describe("createBridgeHttpServer", () => {
     expect(JSON.stringify(body)).not.toMatch(/raw|uuid|token|secret|identifier_/i);
   });
 
+  test("serves on-demand location info and installed apps", async () => {
+    const token = "c".repeat(32);
+    const devices = new DeviceStore();
+    devices.observeAdvancedInventorySnapshot({
+      locations: [{ locationId: "loc_001", name: "Home" }],
+      devices: [{ deviceId: "dev_001", locationId: "loc_001", label: "Lamp" }]
+    });
+    const server = await createBridgeHttpServer({
+      store: createStore(), host: "127.0.0.1", port: 0, auth: new BridgeAuth(token), devices,
+      locationReads: {
+        info: async () => ({ name: "Home", timeZoneId: "Asia/Seoul" }),
+        installedApps: async () => ({ items: [{ displayName: "Weather" }], truncated: false })
+      }
+    });
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.port}/api/v1/locations`;
+    const headers = { authorization: `Bearer ${token}` };
+    expect(await (await fetch(`${base}/info?locationId=loc_001`, { headers })).json()).toEqual({
+      schemaVersion: 1, locationId: "loc_001", location: { name: "Home", timeZoneId: "Asia/Seoul" } });
+    expect(await (await fetch(`${base}/installed-apps?locationId=loc_001`, { headers })).json()).toEqual({
+      schemaVersion: 1, locationId: "loc_001", installedApps: [{ displayName: "Weather" }], truncated: false });
+    const cases = [
+      [await fetch(`${base}/info?locationId=loc_001`), 401, "unauthorized"],
+      [await fetch(`${base}/info?locationId=loc_999`, { headers }), 404, "location_not_found"],
+      [await fetch(`${base}/info?locationId=raw-uuid`, { headers }), 400, "invalid_location_id"],
+      [await fetch(`${base}/installed-apps`, { headers }), 400, "missing_location_id"]
+    ] as const;
+    for (const [response, status, error] of cases) {
+      expect(response.status).toBe(status);
+      expect(await response.text()).toBe(JSON.stringify({ error }));
+    }
+  });
+
   test("serves on-demand device history and preferences", async () => {
     const token = "e".repeat(32);
     const devices = new DeviceStore();

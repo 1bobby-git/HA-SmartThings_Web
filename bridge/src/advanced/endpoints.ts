@@ -73,6 +73,10 @@ export const advancedEndpoints = {
     `${ADVANCED_PREFIXES[prefix]}/rules/execute/${pathToken(ruleId, "invalid_rule_id")}?locationId=${
       pathToken(locationId, "invalid_location_id")
     }`,
+  location: (locationId: string): string =>
+    `${ADVANCED_API}/locations/${pathToken(locationId, "invalid_location_id")}`,
+  installedApps: (locationId: string): string =>
+    `${ADVANCED_API}/installedapps?locationId=${pathToken(locationId, "invalid_location_id")}`,
   hubPing: (hubId: string, prefix: AdvancedPrefix): string =>
     `${ADVANCED_PREFIXES[prefix]}/hubdevices/${pathToken(hubId, "invalid_hub_id")}/util/ping`,
   hubReboot: (hubId: string, prefix: AdvancedPrefix): string =>
