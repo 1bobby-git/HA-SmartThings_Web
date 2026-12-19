@@ -63,7 +63,8 @@ export const advancedEndpoints = {
     `${ADVANCED_CLIENT_V1}/rules?locationId=${pathToken(locationId, "invalid_location_id")}`,
   ruleStatus: (ruleId: string, enabled: boolean, locationId: string, prefix: AdvancedPrefix): string =>
     `${ADVANCED_PREFIXES[prefix]}/rules/${pathToken(ruleId, "invalid_rule_id")}/status/${
-      enabled ? "Enabled" : "Disabled"
+      // The rules service accepts only lowercase verbs here (verified live).
+      enabled ? "enable" : "disable"
     }?locationId=${pathToken(locationId, "invalid_location_id")}`,
   ruleExecute: (ruleId: string, locationId: string, prefix: AdvancedPrefix): string =>
     `${ADVANCED_PREFIXES[prefix]}/rules/execute/${pathToken(ruleId, "invalid_rule_id")}?locationId=${

@@ -39,7 +39,7 @@ describe("location automation parsers", () => {
   test("builds encoded Advanced paths", () => {
     expect(advancedEndpoints.locationCurrentMode("loc-1")).toBe("/advanced/cupcake-api/api/locations/loc-1/modes/current");
     expect(advancedEndpoints.ruleStatus("rule-1", false, "loc-1", "clientv1"))
-      .toBe("/advanced/cupcake-api/clientv1/rules/rule-1/status/Disabled?locationId=loc-1");
+      .toBe("/advanced/cupcake-api/clientv1/rules/rule-1/status/disable?locationId=loc-1");
     expect(advancedEndpoints.ruleExecute("rule-1", "loc-1", "clientv1"))
       .toBe("/advanced/cupcake-api/clientv1/rules/execute/rule-1?locationId=loc-1");
     expect(advancedEndpoints.ruleExecute("a/b", "loc-1", "clientv1")).toContain("/rules/execute/a%2Fb?");
