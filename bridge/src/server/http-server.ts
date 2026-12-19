@@ -41,6 +41,11 @@ export interface BridgeHttpServerOptions {
   auth?: BridgeAuth;
   devices?: DeviceStore;
   commands?: Pick<SafeCommandService, "execute">;
+  /** On-demand Advanced reads for one device alias; results are already redacted. */
+  deviceReads?: {
+    history(deviceId: string, limit: number): Promise<unknown[]>;
+    preferences(deviceId: string): Promise<unknown[]>;
+  };
   /** Location modes and rules, already aliased. */
   locationAutomations?: () => BridgeLocationAutomation[];
   maintenance?: {
@@ -211,6 +216,24 @@ async function handleBridgeApiRequest(
         omissions: summarizeCatalogOmissions(device.commandOmissions ?? [])
       });
     }
+    if (path === "/api/v1/devices/history" || path === "/api/v1/devices/preferences") {
+      if (method !== "GET") return writeError(response, 405, "method_not_allowed");
+      if (!options.deviceReads) return writeError(response, 503, "device_reads_unavailable");
+      const history = path === "/api/v1/devices/history";
+      const query = validateDeviceReadQuery(request.url, history);
+      if (!query.ok) return writeError(response, 400, query.error);
+      if (!options.devices.device(query.deviceId)) return writeError(response, 404, "device_not_found");
+      let items: unknown[];
+      try {
+        items = history
+          ? await options.deviceReads.history(query.deviceId, query.limit)
+          : await options.deviceReads.preferences(query.deviceId);
+      } catch {
+        return writeError(response, 502, "advanced_read_failed");
+      }
+      return writeJson(response, 200, { schemaVersion: 1, deviceId: query.deviceId,
+        ...(history ? { events: items } : { preferences: items }) });
+    }
     if (path === "/api/v1/inventory") {
       if (method !== "GET") return writeError(response, 405, "method_not_allowed");
       const report = createHealthReport(options.store.getSnapshot());
@@ -245,6 +268,27 @@ function imageDeviceIdFromPath(path: string): string | undefined {
 type CatalogQueryResult =
   | { ok: true; deviceId: string }
   | { ok: false; error: "missing_device_id" | "duplicate_query_param" | "unknown_query_param" | "invalid_device_id" };
+
+type DeviceReadQueryResult =
+  | { ok: true; deviceId: string; limit: number }
+  | { ok: false; error: string };
+
+function validateDeviceReadQuery(rawUrl: string | undefined, allowLimit: boolean): DeviceReadQueryResult {
+  if (!rawUrl) return { ok: false, error: "missing_device_id" };
+  const url = new URL(rawUrl, "http://bridge.local");
+  for (const key of url.searchParams.keys()) {
+    if (key !== "deviceId" && !(allowLimit && key === "limit")) return { ok: false, error: "unknown_query_param" };
+  }
+  const ids = url.searchParams.getAll("deviceId");
+  if (ids.length !== 1) return { ok: false, error: ids.length ? "duplicate_query_param" : "missing_device_id" };
+  const deviceId = ids[0]!;
+  if (!/^dev_[A-Za-z0-9]{3,64}$/u.test(deviceId)) return { ok: false, error: "invalid_device_id" };
+  const limits = url.searchParams.getAll("limit");
+  if (limits.length > 1) return { ok: false, error: "duplicate_query_param" };
+  const limit = limits.length ? Number(limits[0]) : 20;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) return { ok: false, error: "invalid_limit" };
+  return { ok: true, deviceId, limit };
+}
 
 function validateCatalogQuery(rawUrl: string | undefined): CatalogQueryResult {
   if (!rawUrl) return { ok: false, error: "missing_device_id" };

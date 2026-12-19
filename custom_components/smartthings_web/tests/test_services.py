@@ -118,6 +118,8 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             registered,
             [
+                "get_device_history",
+                "get_device_preferences",
                 "list_commands",
                 "speak",
                 "vehicle_hvac_start",
@@ -139,6 +141,37 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
         await async_setup_services(SimpleNamespace(services=services))
 
         self.assertEqual(registrations["list_commands"]["supports_response"], "only")
+        self.assertEqual(registrations["get_device_history"]["supports_response"], "only")
+        self.assertEqual(registrations["get_device_preferences"]["supports_response"], "only")
+
+    async def test_device_history_and_preferences_return_bridge_reads(self) -> None:
+        registrations: dict[str, object] = {}
+        services = SimpleNamespace(
+            has_service=lambda _domain, _service: False,
+            async_register=lambda _domain, service, handler, schema, **_kwargs: registrations.__setitem__(
+                service, (handler, schema)
+            ),
+        )
+        events = [{"time": "2026-12-19T00:00:00.000Z", "attribute": "switch", "value": "on"}]
+        client = SimpleNamespace(
+            async_get_device_history=AsyncMock(return_value=events),
+            async_get_device_preferences=AsyncMock(return_value=[{"name": "mode", "value": "fast"}]),
+        )
+        runtime = SimpleNamespace(client=client, inventory=SimpleNamespace(devices={"dev_001": object()}))
+        hass = SimpleNamespace(
+            services=services,
+            config_entries=SimpleNamespace(async_entries=lambda _domain: [SimpleNamespace(runtime_data=runtime)]),
+        )
+        await async_setup_services(hass)
+        handler, schema = registrations["get_device_history"]
+        result = await handler(SimpleNamespace(data=schema({"device_id": "dev_001", "limit": 5})))
+        self.assertEqual(result, {"device_id": "dev_001", "events": events})
+        client.async_get_device_history.assert_awaited_once_with("dev_001", 5)
+        handler, schema = registrations["get_device_preferences"]
+        result = await handler(SimpleNamespace(data=schema({"device_id": "dev_001"})))
+        self.assertEqual(result["preferences"], [{"name": "mode", "value": "fast"}])
+        with self.assertRaises(Exception):
+            registrations["get_device_history"][1]({"device_id": "dev_001", "limit": 50})
 
     async def test_setup_registers_awaitable_service_handlers_with_response_dicts(self) -> None:
         registrations: dict[str, object] = {}

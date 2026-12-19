@@ -19,6 +19,8 @@ from .bridge_client import BridgeClientError, bridge_error_message
 from .const import (
     DOMAIN,
     SERVICE_EXECUTE_COMMAND,
+    SERVICE_GET_DEVICE_HISTORY,
+    SERVICE_GET_DEVICE_PREFERENCES,
     SERVICE_LIST_COMMANDS,
     SERVICE_RECONNECT_REALTIME,
     SERVICE_REFRESH_DEVICE,
@@ -134,6 +136,16 @@ EXECUTE_COMMAND_SCHEMA = vol.Schema(
 REFRESH_DEVICE_SCHEMA = vol.Schema(
     {vol.Required("device_id"): _DEVICE_TARGET}, extra=vol.PREVENT_EXTRA
 )
+DEVICE_HISTORY_SCHEMA = vol.Schema(
+    {
+        vol.Required("device_id"): _DEVICE_TARGET,
+        vol.Optional("limit", default=20): _whole_seconds(1, 20),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+DEVICE_PREFERENCES_SCHEMA = vol.Schema(
+    {vol.Required("device_id"): _DEVICE_TARGET}, extra=vol.PREVENT_EXTRA
+)
 LIST_COMMANDS_SCHEMA = vol.Schema(
     {
         vol.Required("device_id"): _DEVICE_TARGET,
@@ -179,6 +191,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 EXECUTE_COMMAND_SCHEMA,
             ),
             (
+                SERVICE_GET_DEVICE_HISTORY,
+                async_handle_get_device_history,
+                DEVICE_HISTORY_SCHEMA,
+            ),
+            (
+                SERVICE_GET_DEVICE_PREFERENCES,
+                async_handle_get_device_preferences,
+                DEVICE_PREFERENCES_SCHEMA,
+            ),
+            (
                 SERVICE_LIST_COMMANDS,
                 async_handle_list_commands,
                 LIST_COMMANDS_SCHEMA,
@@ -213,7 +235,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             if callable(has_service) and has_service(DOMAIN, service):
                 continue
             kwargs: dict[str, Any] = {}
-            if service == SERVICE_LIST_COMMANDS:
+            if service in {SERVICE_LIST_COMMANDS, SERVICE_GET_DEVICE_HISTORY, SERVICE_GET_DEVICE_PREFERENCES}:
                 kwargs["supports_response"] = _supports_response_only()
             register(
                 DOMAIN,
@@ -300,6 +322,14 @@ def _resolve_command_target(
     return component, capability
 
 
+def _raise_bridge_error(action: str, err: BridgeClientError) -> None:
+    try:
+        from homeassistant.exceptions import HomeAssistantError
+    except ImportError:  # Minimal test environments do not ship Home Assistant.
+        raise RuntimeError(bridge_error_message(action, err)) from err
+    raise HomeAssistantError(bridge_error_message(action, err)) from err
+
+
 async def _async_execute(runtime: Any, action: str, **kwargs: Any) -> None:
     """Send one command and turn Bridge failures into readable HA errors."""
     try:
@@ -334,6 +364,36 @@ async def async_handle_list_commands(
         "commands": [_command_descriptor_response(command) for command in commands],
         "omissions": dict(catalog.omissions),
     }
+
+
+async def async_handle_get_device_history(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Return the newest SmartThings events of one device, read now from Advanced."""
+    device_id = _bridge_alias_for_device(hass, call.data["device_id"])
+    runtime = _runtime_for_device(hass, device_id)
+    if runtime is None:
+        _raise_device_not_found()
+    try:
+        events = await runtime.client.async_get_device_history(device_id, call.data.get("limit", 20))
+    except BridgeClientError as err:
+        _raise_bridge_error("get_device_history", err)
+    return {"device_id": device_id, "events": events}
+
+
+async def async_handle_get_device_preferences(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Return one device's SmartThings settings (preferences), read now from Advanced."""
+    device_id = _bridge_alias_for_device(hass, call.data["device_id"])
+    runtime = _runtime_for_device(hass, device_id)
+    if runtime is None:
+        _raise_device_not_found()
+    try:
+        preferences = await runtime.client.async_get_device_preferences(device_id)
+    except BridgeClientError as err:
+        _raise_bridge_error("get_device_preferences", err)
+    return {"device_id": device_id, "preferences": preferences}
 
 
 async def async_handle_speak(hass: HomeAssistant, call: ServiceCall) -> None:

@@ -1,3 +1,10 @@
+## 1.8.90
+
+- 통합: 새 서비스 `smartthings_web.get_device_history`가 기기의 최근 SmartThings 이벤트(최대 20개)를 Advanced 웹의 기기 Events 표와 같은 곳에서 바로 읽어 돌려줍니다. 시간, 컴포넌트, 기능, 속성, 값, 단위, 설명만 담습니다. HA를 끄고 있던 동안의 이벤트나 HA 엔티티가 없는 속성의 기록을 볼 때 쓸 수 있습니다.
+- 통합: 새 서비스 `smartthings_web.get_device_preferences`가 기기 설정(preferences)의 이름·제목·설명·종류·현재 값·기본값·범위·선택지를 돌려줍니다. Advanced 웹도 설정을 보기만 하므로 이 서비스도 읽기만 합니다.
+- Bridge: 두 서비스용으로 `GET /api/v1/devices/history`와 `GET /api/v1/devices/preferences`를 추가했습니다. 호출할 때만 SmartThings를 읽고, 기기·위치·계정 ID와 기기 이름은 버리며 인벤토리와 같은 비식별 처리를 거칩니다. 읽기 전용 연결에서도 쓸 수 있습니다.
+- 두 주소는 실제 계정에서 읽어 확인했습니다. Home Assistant에서는 확인하지 못했습니다. Bridge 앱과 HACS 통합 둘 다 1.8.90으로 올려야 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.89
 
 - Bridge: 자동화 규칙 켜기·끄기가 SmartThings에서 거부되던 문제를 고쳤습니다. 1.8.87은 상태를 `Enabled`·`Disabled`로 보냈는데, SmartThings는 소문자 `enable`·`disable`만 받습니다. 실제 계정에서 규칙 하나를 끈 뒤 다시 켜서, 바꾼 상태가 바로 다시 읽히고 원래대로 돌아오는 것까지 확인했습니다.

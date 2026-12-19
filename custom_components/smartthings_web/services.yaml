@@ -158,3 +158,31 @@ refresh_device:
 reconnect_realtime:
   name: Reconnect realtime
   description: Reconnect the Location Socket.IO keeper and resynchronize after recovery.
+get_device_history:
+  name: Get device history
+  description: Return the newest SmartThings events of one device, read now from SmartThings Advanced (up to 20).
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    limit:
+      name: Limit
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+get_device_preferences:
+  name: Get device settings
+  description: Return one device's SmartThings settings (preferences) with their current values, read now from SmartThings Advanced.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web

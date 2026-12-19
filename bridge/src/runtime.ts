@@ -127,7 +127,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.89";
+const bridgeVersion = "1.8.90";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -660,6 +660,21 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     devices,
     commands,
     locationAutomations: () => locationAutomations.snapshot(),
+    deviceReads: {
+      history: async (alias, limit) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        const location = devices.device(alias)?.locationId;
+        const rawLocation = location ? volatileIdentifiers.rawLocationId(location) : undefined;
+        if (!raw || !rawLocation) throw new Error("device_identifier_unavailable");
+        // The same redaction as the inventory: no raw ids or addresses reach HA.
+        return redactor(await advancedInventory.readDeviceHistory(raw, rawLocation, limit)) as unknown[];
+      },
+      preferences: async (alias) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        if (!raw) throw new Error("device_identifier_unavailable");
+        return redactor(await advancedInventory.readDevicePreferences(raw)) as unknown[];
+      }
+    },
     maintenance: {
       requestNativeLoginPolicyCheck: async () => {
         if (!nativePolicyEnabled) return "disabled";

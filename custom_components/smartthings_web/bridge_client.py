@@ -249,6 +249,26 @@ class SmartThingsWebBridgeClient:
             device_id,
         )
 
+    async def async_get_device_history(self, device_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Read one device's newest SmartThings events through the Bridge, now."""
+        if not _DEVICE_ALIAS.fullmatch(device_id):
+            raise BridgeClientError("invalid_device_id")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            raise BridgeClientError("invalid_arguments")
+        raw = await self._request_json(
+            "GET", f"/api/v1/devices/history?deviceId={device_id}&limit={limit}", auth=True
+        )
+        return _parse_device_read(raw, device_id, "events", _HISTORY_KEYS)
+
+    async def async_get_device_preferences(self, device_id: str) -> list[dict[str, Any]]:
+        """Read one device's SmartThings settings (preferences) through the Bridge, now."""
+        if not _DEVICE_ALIAS.fullmatch(device_id):
+            raise BridgeClientError("invalid_device_id")
+        raw = await self._request_json(
+            "GET", f"/api/v1/devices/preferences?deviceId={device_id}", auth=True
+        )
+        return _parse_device_read(raw, device_id, "preferences", _PREFERENCE_KEYS)
+
     async def async_get_health(self) -> dict[str, Any]:
         """Fetch non-secret Bridge health metadata for repairs/diagnostics."""
         return await self._request_json("GET", "/health/details")
@@ -488,6 +508,14 @@ class ReadOnlyBridgeClient:
         """Allow read-only config entries to inspect the safe command catalog."""
         return await self._client.async_list_commands(device_id)
 
+    async def async_get_device_history(self, device_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Reading events changes nothing, so read-only entries may do it."""
+        return await self._client.async_get_device_history(device_id, limit)
+
+    async def async_get_device_preferences(self, device_id: str) -> list[dict[str, Any]]:
+        """Reading settings changes nothing, so read-only entries may do it."""
+        return await self._client.async_get_device_preferences(device_id)
+
     async def async_execute_switch(
         self,
         device_id: str,
@@ -517,6 +545,36 @@ class ReadOnlyBridgeClient:
     ) -> BridgeCommandResult:
         """Block generic commands when the entry is read-only."""
         raise BridgeReadOnlyError("smartthings_web_read_only")
+
+
+_HISTORY_KEYS = {"time", "component", "capability", "attribute", "value", "unit", "text"}
+_PREFERENCE_KEYS = {"name", "title", "description", "type", "value", "defaultValue", "range", "options"}
+
+
+def _device_read_value(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str) and len(value) <= 1024:
+        return value
+    if isinstance(value, dict) and len(value) <= 50 and all(
+        isinstance(key, str) and isinstance(item, str) and len(item) <= 255 for key, item in value.items()
+    ):
+        return dict(value)
+    return None
+
+
+def _parse_device_read(
+    raw: dict[str, Any], device_id: str, field_name: str, keys: set[str]
+) -> list[dict[str, Any]]:
+    """Keep only the Bridge's documented fields of an on-demand device read."""
+    items = raw.get(field_name)
+    if raw.get("schemaVersion") != 1 or raw.get("deviceId") != device_id or not isinstance(items, list):
+        raise BridgeClientError("bridge_response_invalid")
+    result = []
+    for item in items[:100]:
+        if isinstance(item, dict):
+            result.append({key: _device_read_value(item[key]) for key in keys if key in item})
+    return result
 
 
 _AUTOMATION_ID = re.compile(r"^identifier_[A-Za-z0-9_]{3,64}$")

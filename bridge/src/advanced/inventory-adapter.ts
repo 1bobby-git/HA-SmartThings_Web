@@ -3,6 +3,7 @@ import {
   ADVANCED_DEVICES_NEXT_PAGE_QUERY,
   advancedEndpoints
 } from "./endpoints.js";
+import { parseDeviceHistory, parseDevicePreferences, type DeviceHistoryEvent, type DevicePreference } from "./device-reads.js";
 import { parseFindGeolocation, type FindGeolocation } from "./find-geolocation.js";
 import {
   parseCurrentMode,
@@ -153,6 +154,20 @@ export class AdvancedInventoryAdapter {
 
   getDevicePreferences(deviceId: string): Promise<unknown> {
     return this.getObject("device_preferences", advancedEndpoints.devicePreferences(deviceId));
+  }
+
+  /** One page (newest first) of a device's events; on demand only. */
+  readDeviceHistory(deviceId: string, locationId: string, limit: number): Promise<DeviceHistoryEvent[]> {
+    return this.session.request({ endpoint: "history", method: "GET",
+      path: withQuery(advancedEndpoints.deviceHistory(), { deviceId, locationId }),
+      timeoutMs: 15_000, keeperOnly: true }, (value) => parseDeviceHistory(value, limit));
+  }
+
+  /** Titled preference definitions with current values; on demand only. */
+  readDevicePreferences(deviceId: string): Promise<DevicePreference[]> {
+    return this.session.request({ endpoint: "device_preferences", method: "GET",
+      path: advancedEndpoints.deviceClientPreferences(deviceId),
+      timeoutMs: 15_000, keeperOnly: true }, parseDevicePreferences);
   }
 
   getDeviceProfile(profileId: string): Promise<unknown> {

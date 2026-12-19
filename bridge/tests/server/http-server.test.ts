@@ -643,6 +643,42 @@ describe("createBridgeHttpServer", () => {
     expect(JSON.stringify(body)).not.toMatch(/raw|uuid|token|secret|identifier_/i);
   });
 
+  test("serves on-demand device history and preferences", async () => {
+    const token = "e".repeat(32);
+    const devices = new DeviceStore();
+    devices.observeAdvancedInventorySnapshot({
+      locations: [{ locationId: "loc_001", name: "Home" }],
+      devices: [{ deviceId: "dev_001", locationId: "loc_001", label: "Lamp" }]
+    });
+    const history = vi.fn(async () => [{ time: "2026-12-19T00:00:00.000Z", component: "main",
+      capability: "switch", attribute: "switch", value: "on" }]);
+    const preferences = vi.fn(async () => { throw new Error("advanced down"); });
+    const server = await createBridgeHttpServer({
+      store: createStore(), host: "127.0.0.1", port: 0, auth: new BridgeAuth(token), devices,
+      deviceReads: { history, preferences }
+    });
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.port}/api/v1/devices`;
+    const headers = { authorization: `Bearer ${token}` };
+    const ok = await fetch(`${base}/history?deviceId=dev_001&limit=5`, { headers });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ schemaVersion: 1, deviceId: "dev_001", events: [
+      { time: "2026-12-19T00:00:00.000Z", component: "main", capability: "switch", attribute: "switch", value: "on" }] });
+    expect(history).toHaveBeenCalledWith("dev_001", 5);
+    const cases = [
+      [await fetch(`${base}/history?deviceId=dev_001`), 401, "unauthorized"],
+      [await fetch(`${base}/history?deviceId=dev_001&limit=99`, { headers }), 400, "invalid_limit"],
+      [await fetch(`${base}/preferences?deviceId=dev_001&limit=5`, { headers }), 400, "unknown_query_param"],
+      [await fetch(`${base}/preferences?deviceId=dev_999`, { headers }), 404, "device_not_found"],
+      [await fetch(`${base}/preferences?deviceId=dev_001`, { headers }), 502, "advanced_read_failed"],
+      [await fetch(`${base}/history?deviceId=dev_001`, { method: "POST", headers }), 405, "method_not_allowed"]
+    ] as const;
+    for (const [response, status, error] of cases) {
+      expect(response.status).toBe(status);
+      expect(await response.text()).toBe(JSON.stringify({ error }));
+    }
+  });
+
   test("validates command catalog auth query and method without leaking request values", async () => {
     const token = "f".repeat(32);
     const devices = new DeviceStore();

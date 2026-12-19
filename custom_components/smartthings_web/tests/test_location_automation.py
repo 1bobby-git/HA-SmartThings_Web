@@ -127,6 +127,21 @@ def _runtime(raw: dict | None = None) -> SmartThingsWebRuntime:
     return runtime
 
 
+class DeviceReadParseTests(unittest.TestCase):
+    def test_keeps_documented_fields_only(self) -> None:
+        from smartthings_web import bridge_client
+
+        parsed = bridge_client._parse_device_read(
+            {"schemaVersion": 1, "deviceId": "dev_001", "events": [
+                {"time": "t", "attribute": "switch", "value": "on", "deviceId": "raw", "extra": 1}, "bad"]},
+            "dev_001", "events", bridge_client._HISTORY_KEYS,
+        )
+        self.assertEqual(parsed, [{"time": "t", "attribute": "switch", "value": "on"}])
+        with self.assertRaises(bridge_client.BridgeClientError):
+            bridge_client._parse_device_read({"schemaVersion": 1, "deviceId": "dev_002", "events": []},
+                                             "dev_001", "events", bridge_client._HISTORY_KEYS)
+
+
 class LocationAutomationMergeTests(unittest.TestCase):
     def test_a_part_not_read_yet_keeps_its_last_value(self) -> None:
         runtime = _runtime()
