@@ -217,7 +217,7 @@ describe("AdvancedCommandCatalog", () => {
 
   test("publishes audioNotification playTrack commands whose uri declares format uri", async () => {
     const uri = { name: "uri", required: true, sensitive: false, schema: { title: "URI", type: "string", format: "uri" } as never };
-    const level = { name: "level", required: false, sensitive: false, schema: { type: "integer", minimum: 0, maximum: 100 } };
+    const level = { name: "level", required: false, sensitive: false, schema: { type: "integer" as const, minimum: 0, maximum: 100 } };
     const catalog = new AdvancedCommandCatalog(async () =>
       definition("audioNotification", {
         playTrackAndRestore: { name: "playTrackAndRestore", arguments: [uri, level] },
