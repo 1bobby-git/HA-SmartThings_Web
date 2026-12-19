@@ -10,6 +10,7 @@ const LOCATION_KEYS = new Set(["locationId", "location_id"]);
 const COMPONENT_KEYS = new Set(["component", "componentId", "component_id"]);
 const CAPABILITY_KEYS = new Set(["capability", "capabilityId", "capability_id"]);
 const SEMANTIC_IDENTIFIER_ROLES = new Set([
+  "audionotification",
   "bixby",
   "cooler",
   "curdmaker",

@@ -120,7 +120,7 @@ describe("VolatileIdentifierMap", () => {
     );
   });
 
-  test("maps SmartTag geolocation semantics so Home Assistant can build a tracker", () => {
+  test("maps geolocation and audioNotification semantics for the tracker and TTS playback", () => {
     const identifiers = new VolatileIdentifierMap((kind, raw) =>
       kind === "device" ? `dev_${raw}` : `identifier_${raw.replace(/[.]/gu, "_")}`
     );
@@ -132,7 +132,11 @@ describe("VolatileIdentifierMap", () => {
           components: [
             {
               id: "main",
-              capabilities: [{ id: "geolocation", status: {} }, { id: "tag.tagButton", status: {} }]
+              capabilities: [
+                { id: "geolocation", status: {} },
+                { id: "audioNotification", status: {} },
+                { id: "tag.tagButton", status: {} }
+              ]
             }
           ]
         }
@@ -140,6 +144,7 @@ describe("VolatileIdentifierMap", () => {
     });
 
     expect(identifiers.semanticIdentifierRole("identifier_geolocation")).toBe("geolocation");
+    expect(identifiers.semanticIdentifierRole("identifier_audioNotification")).toBe("audionotification");
     expect(identifiers.semanticIdentifierRole("identifier_tag_tagButton")).toBeUndefined();
   });
 

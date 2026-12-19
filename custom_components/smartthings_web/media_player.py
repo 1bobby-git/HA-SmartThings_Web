@@ -14,6 +14,7 @@ from . import SmartThingsWebConfigEntry
 from .bridge_client import BridgeClientError, bridge_error_message
 from .entity import SmartThingsWebDeviceEntity
 from .models import (
+    BridgeCommandDescriptor,
     BridgeControl,
     BridgeDevice,
     SmartThingsWebRuntime,
@@ -92,7 +93,10 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
             features |= MediaPlayerEntityFeature.VOLUME_SET
         if _control_for(device, "mute") is not None and _control_for(device, "unmute") is not None:
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
-        if _control_for(device, "playTrackAndResume") is not None:
+        if (
+            _control_for(device, "playTrackAndResume") is not None
+            or _audio_notification_command(device) is not None
+        ):
             features |= MediaPlayerEntityFeature.PLAY_MEDIA
         features |= _feature_if_available(
             "REPEAT_SET", _control_for(device, "setRepeat") is not None
@@ -386,7 +390,32 @@ class SmartThingsWebMediaPlayer(SmartThingsWebDeviceEntity, MediaPlayerEntity):
             raise HomeAssistantError(
                 f"SmartThings Web media device has no observed {media_type} argument shape"
             )
-        await self._async_command("playTrackAndResume", [media_id])
+        if _control_for(self.bridge_device, "playTrackAndResume") is not None:
+            await self._async_command("playTrackAndResume", [media_id])
+            return
+        descriptor = _audio_notification_command(self.bridge_device)
+        if descriptor is None:
+            raise HomeAssistantError(
+                "SmartThings Web media device has no observed playTrackAndResume control"
+            )
+        if not media_id.startswith(("http://", "https://")):
+            raise HomeAssistantError("SmartThings Web speakers can only play an http(s) URL")
+        # audioNotification is what the SmartThings app uses for TTS and alerts.
+        # The speaker acknowledges the request; playback itself is not a state.
+        try:
+            await self.runtime.client.async_execute_command(
+                target_type="device",
+                target_id=self.device_id,
+                component=descriptor.component,
+                capability=descriptor.capability,
+                command=descriptor.command,
+                arguments=[media_id],
+                require_advanced=True,
+                confirm=False,
+                timeout=30,
+            )
+        except BridgeClientError as err:
+            raise HomeAssistantError(bridge_error_message("media command", err)) from err
 
     async def _async_resolve_media_source(self, media_id: str) -> tuple[str, str]:
         from homeassistant.components import media_source
@@ -668,6 +697,39 @@ def _string_list(value: object | None) -> list[str]:
 
 
 MEDIA_SOURCE_PREFIX = "media-source://"
+AUDIO_NOTIFICATION_ROLE = "audionotification"
+# playTrackAndRestore returns the speaker to what it was doing (TTS, chimes);
+# playTrackAndResume is left to the Bridge's own observed media control path.
+AUDIO_NOTIFICATION_COMMANDS = ("playTrackAndRestore", "playTrack")
+
+
+def _audio_notification_command(device: BridgeDevice | None) -> BridgeCommandDescriptor | None:
+    """Return the one catalog audioNotification command that plays a URI."""
+    if device is None:
+        return None
+    for name in AUDIO_NOTIFICATION_COMMANDS:
+        matches = [
+            command
+            for command in device.commands
+            if command.capability_role == AUDIO_NOTIFICATION_ROLE
+            and command.command == name
+            and command.transport == "advanced"
+            and command.arguments
+            and command.arguments[0].schema.get("type") == "string"
+            and not command.arguments[0].sensitive
+            and all(not argument.required for argument in command.arguments[1:])
+            and not any(
+                omission.component == command.component
+                and omission.capability == command.capability
+                and omission.command in (None, name)
+                for omission in device.command_omissions
+            )
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            return None
+    return None
 
 
 def _is_play_track_media_type(media_type: str) -> bool:

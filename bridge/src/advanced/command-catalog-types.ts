@@ -1,6 +1,7 @@
 import type { AdvancedCapabilityArgumentDefinition } from "./types.js";
 
 export const ADVANCED_COMMAND_CAPABILITY_ROLES = [
+  "audionotification",
   "speechsynthesis",
   "vehiclebattery",
   "vehicledoorstate",

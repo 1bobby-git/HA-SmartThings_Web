@@ -1,3 +1,11 @@
+## 1.8.85
+
+- 통합: Galaxy Home Mini, Chromecast 같은 SmartThings 스피커에서 `tts.speak`와 `media_player.play_media`로 안내 음성·소리를 재생할 수 있습니다. SmartThings 앱이 알림 재생에 쓰는 `audioNotification` 기능의 `playTrackAndRestore`(없으면 `playTrack`)로 보내고, 재생이 끝나면 스피커가 원래 상태로 돌아갑니다. http(s) 주소만 보냅니다.
+- Bridge: `audioNotification` 명령의 주소 인수가 `format: uri`로 정의되어 있어 명령 목록에서 통째로 빠지던 문제를 고쳤습니다. 이제 문자열 인수로 명령 목록에 들어가고, Bridge가 이 기능을 HA에 `audionotification` 역할로 알려 줍니다. 다른 `format` 값은 지금처럼 빠집니다.
+- 점검 결과: SmartThings Advanced 웹은 SmartTag에 대해 기기 상태만 읽고, 그 상태의 `geolocation` 값은 비어 있습니다. 사이트 코드에도 SmartThings Find 연동이 없어 Bridge로 태그 위치를 받아올 경로는 없습니다. 1.8.84의 위치 추적은 SmartThings가 위치를 보내는 기기에서만 생깁니다.
+- 점검 결과: 에어컨 전원은 사이트도 `switch` 기능의 켜기·끄기로 다루며, 1.8.84의 `끄기` 처리와 같습니다. 홈미니 `speak` 명령 형식도 사이트와 같습니다.
+- TTS 재생은 Bridge 앱과 HACS 통합 둘 다 1.8.85로 올려야 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.84
 
 - 통합: 에어컨 온도 조절(climate) 엔티티의 운전 모드에 `끄기`가 빠지는 문제를 고쳤습니다. 지금까지는 Bridge가 만든 전원 토글이 있을 때만 `끄기`가 보였는데, IR·시스템 에어컨처럼 전원 토글이 생기지 않는 기기에서는 자동·냉방·제습·송풍만 보였습니다. 이제 토글이 없으면 같은 기능의 `switch` 켜기·끄기 명령으로 `끄기`와 켜기/끄기를 제공합니다. 꺼진 상태에서 다른 모드를 고르면 전원을 먼저 켭니다.

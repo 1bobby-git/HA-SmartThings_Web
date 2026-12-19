@@ -230,7 +230,11 @@ function parseArguments(
 
 function parseSchema(value: Record<string, unknown>): AdvancedCapabilitySchema | undefined {
   if (!Object.entries(value).every(([key, entry]) =>
-    PUBLIC_SCHEMA_KEYS.has(key) || (SCHEMA_TEXT_ANNOTATIONS.has(key) && typeof entry === "string")
+    PUBLIC_SCHEMA_KEYS.has(key) ||
+    (SCHEMA_TEXT_ANNOTATIONS.has(key) && typeof entry === "string") ||
+    // audioNotification.playTrack* declare { type: "string", format: "uri" }.
+    // SmartThings validates the URI; the catalog keeps the plain string contract.
+    (key === "format" && entry === "uri" && value.type === "string")
   )) return undefined;
   const type = value.type;
   if (

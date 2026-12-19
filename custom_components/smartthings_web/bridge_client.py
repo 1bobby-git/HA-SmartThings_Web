@@ -77,6 +77,7 @@ _COMMAND_OMISSION_REASONS = {
     "schema_invalid",
 }
 _SAFE_COMMAND_CAPABILITY_ROLES = {
+    "audionotification",
     "speechsynthesis",
     "vehiclebattery",
     "vehicledoorstate",

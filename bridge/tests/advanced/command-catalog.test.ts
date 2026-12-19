@@ -215,6 +215,39 @@ describe("AdvancedCommandCatalog", () => {
     ]);
   });
 
+  test("publishes audioNotification playTrack commands whose uri declares format uri", async () => {
+    const uri = { name: "uri", required: true, sensitive: false, schema: { title: "URI", type: "string", format: "uri" } as never };
+    const level = { name: "level", required: false, sensitive: false, schema: { type: "integer", minimum: 0, maximum: 100 } };
+    const catalog = new AdvancedCommandCatalog(async () =>
+      definition("audioNotification", {
+        playTrackAndRestore: { name: "playTrackAndRestore", arguments: [uri, level] },
+        playTrack: { name: "playTrack", arguments: [uri, level] },
+        badFormat: {
+          name: "badFormat",
+          arguments: [{ ...uri, schema: { type: "string", format: "date-time" } as never }]
+        }
+      })
+    );
+
+    const result = await catalog.build([
+      binding("dev_mini", "main", "identifier_audio", "audioNotification", "main", "audionotification")
+    ]);
+
+    const descriptors = result.commandsByDevice.get("dev_mini") ?? [];
+    expect(descriptors.map((descriptor) => descriptor.command)).toEqual(["playTrack", "playTrackAndRestore"]);
+    expect(descriptors[1]).toMatchObject({
+      capabilityRole: "audionotification",
+      transport: "advanced",
+      arguments: [
+        { name: "uri", required: true, sensitive: false, schema: { type: "string" } },
+        { name: "level", required: false, sensitive: false, schema: { type: "integer", minimum: 0, maximum: 100 } }
+      ]
+    });
+    expect(result.omissions).toEqual([
+      { component: "main", capability: "identifier_audio", command: "badFormat", reason: "schema_invalid" }
+    ]);
+  });
+
   test("rejects command definition schemas outside the public catalog contract", async () => {
     const catalog = new AdvancedCommandCatalog(async () =>
       definition("smartthings.custom", {

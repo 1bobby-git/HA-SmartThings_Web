@@ -573,6 +573,69 @@ class SmartThingsWebMediaSourceTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
 
+class SmartThingsWebAudioNotificationTests(unittest.TestCase):
+    """Home Mini / Chromecast: TTS through the audioNotification catalog command."""
+
+    def _speaker(self, *commands):
+        from smartthings_web.models import BridgeCommandArgument, BridgeCommandDescriptor
+
+        def descriptor(name: str, role: str | None = "audionotification", uri_type: str = "string"):
+            return BridgeCommandDescriptor(
+                "identifier_main", "identifier_audio", 1, name,
+                (BridgeCommandArgument("uri", True, False, {"type": uri_type}),
+                 BridgeCommandArgument("level", False, False, {"type": "integer", "minimum": 0, "maximum": 100})),
+                "advanced", "state", name, "capability", component_role="main", capability_role=role,
+            )
+
+        built = tuple(descriptor(*item) if isinstance(item, tuple) else descriptor(item) for item in commands)
+        device = BridgeDevice("dev_mini", "loc_001", None, "Galaxy Home Mini", None, True,
+                              states={}, controls={}, commands=built)
+
+        class Client:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, object]] = []
+
+            async def async_execute_command(self, **kwargs: object) -> None:
+                self.calls.append(kwargs)
+
+        client = Client()
+        player = SmartThingsWebMediaPlayer(type("Runtime", (), {"client": client})(), device)
+        return player, client
+
+    def test_play_media_uses_play_track_and_restore_receipt_only(self) -> None:
+        player, client = self._speaker("playTrack", "playTrackAndRestore", "playTrackAndResume")
+
+        self.assertTrue(player.supported_features & MediaPlayerEntityFeature.PLAY_MEDIA)
+        asyncio.run(player.async_play_media("audio/mpeg", "http://ha.local:8123/api/tts_proxy/a.mp3"))
+
+        self.assertEqual(client.calls, [{
+            "target_type": "device",
+            "target_id": "dev_mini",
+            "component": "identifier_main",
+            "capability": "identifier_audio",
+            "command": "playTrackAndRestore",
+            "arguments": ["http://ha.local:8123/api/tts_proxy/a.mp3"],
+            "require_advanced": True,
+            "confirm": False,
+            "timeout": 30,
+        }])
+
+    def test_play_track_is_the_fallback_and_only_urls_are_sent(self) -> None:
+        player, client = self._speaker("playTrack")
+
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(player.async_play_media("music", "not a url"))
+        asyncio.run(player.async_play_media("music", "https://example.com/a.mp3"))
+
+        self.assertEqual([call["command"] for call in client.calls], ["playTrack"])
+
+    def test_no_play_media_without_the_audio_notification_role(self) -> None:
+        for commands in ((("playTrackAndRestore", None),), (("playTrack", "audionotification", "integer"),), ()):
+            with self.subTest(commands=commands):
+                player, _client = self._speaker(*commands)
+                self.assertFalse(player.supported_features & MediaPlayerEntityFeature.PLAY_MEDIA)
+
+
 def _media_controls() -> dict[str, BridgeControl]:
     controls = [
         BridgeControl(

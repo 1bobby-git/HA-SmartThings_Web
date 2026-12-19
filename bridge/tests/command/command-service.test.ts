@@ -1406,6 +1406,53 @@ describe("SafeCommandService", () => {
     expect(executor.executeDeviceAction).not.toHaveBeenCalled();
   });
 
+  test("sends an audioNotification playTrackAndRestore URI receipt-only when confirm is false", async () => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [
+      advancedCommand("identifier_audioNotification", "playTrackAndRestore", {
+        capabilityRole: "audionotification",
+        arguments: [
+          { name: "uri", required: true, sensitive: false, schema: { type: "string" } },
+          { name: "level", required: false, sensitive: false, schema: { type: "integer", minimum: 0, maximum: 100 } }
+        ]
+      })
+    ]);
+    const executeDeviceAction = vi.fn(async () => ({
+      state: "ACCEPTED" as const,
+      transport: "advanced" as const,
+      acceptedAtMs: Date.now()
+    }));
+    const service = new SafeCommandService({
+      devices: store,
+      status: connectedStatus(),
+      executor: { executeDeviceAction },
+      timeoutMs: 20,
+      resync: vi.fn(async () => undefined)
+    });
+
+    await expect(
+      service.execute({
+        targetType: "device",
+        targetId: "dev_001",
+        component: "main",
+        capability: "identifier_audioNotification",
+        command: "playTrackAndRestore",
+        arguments: ["http://ha.local:8123/api/tts_proxy/a.mp3"],
+        requireAdvanced: true,
+        confirm: false,
+        timeout: 30,
+        clientRequestId: "request_tts_receipt"
+      })
+    ).resolves.toMatchObject({ status: "accepted_unconfirmed", confirmation: "accepted_receipt" });
+    expect(executeDeviceAction).toHaveBeenCalledWith(expect.objectContaining({
+      command: "playTrackAndRestore",
+      capability: "identifier_audioNotification",
+      arguments: ["http://ha.local:8123/api/tts_proxy/a.mp3"],
+      requireAdvanced: true,
+      timeoutMs: 30_000
+    }));
+  });
+
   test("confirms descriptor-backed Advanced toggle commands with existing state", async () => {
     const store = readyDeviceStore(false);
     observeAdvancedCatalog(store, [
