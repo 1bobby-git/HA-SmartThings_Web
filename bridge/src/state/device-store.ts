@@ -564,6 +564,17 @@ export class DeviceStore {
       ?.capabilityVersions.get(`${component}\u0000${capability}`);
   }
 
+  /** Location aliases currently in the inventory, sorted. */
+  locationIds(): string[] {
+    return [...this.#locations.keys()].sort();
+  }
+
+  /** Announce data that lives outside the store (location modes, rules) changed. */
+  publishInventoryChange(): void {
+    const sequence = this.#nextSequence();
+    this.#publish({ schemaVersion: 1, sequence, type: "inventory" });
+  }
+
   /** Devices that publish the geolocation capability (tags, phones), sorted. */
   geolocationDeviceIds(): string[] {
     const ids: string[] = [];

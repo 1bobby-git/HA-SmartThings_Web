@@ -6,10 +6,12 @@ export type AdvancedParser<T> = (value: unknown) => T;
 
 export interface AdvancedRequest {
   endpoint: AdvancedEndpointCategory;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT";
   path: string;
   body?: unknown;
   timeoutMs?: number;
+  /** A write whose 2xx answer may have no JSON body (mode change, rule status). */
+  allowEmptyResponse?: boolean;
   /** Optional READ-only fast path: never open a fallback page for this request. */
   keeperOnly?: boolean;
   /** Verified light plans may reuse the keeper's already-loaded api/device client. */
@@ -47,7 +49,7 @@ interface SessionPageManager {
 
 export interface AdvancedRequestTiming {
   endpoint: AdvancedEndpointCategory;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT";
   route: "keeper" | "advanced_page" | "context";
   totalMs: number;
   status: number;
@@ -87,6 +89,10 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
     if (request.keeperOnly !== undefined && (request.keeperOnly !== true || safeRequest.method !== "GET")) {
       throw new AdvancedSessionError("advanced_request_path_invalid", request.endpoint);
     }
+    if (request.allowEmptyResponse !== undefined &&
+        (request.allowEmptyResponse !== true || safeRequest.method === "GET")) {
+      throw new AdvancedSessionError("advanced_request_path_invalid", request.endpoint);
+    }
     if (request.preferAppClient !== undefined &&
         (request.preferAppClient !== true || safeRequest.method !== "POST" || safeRequest.endpoint !== "commands")) {
       throw new AdvancedSessionError("advanced_request_path_invalid", request.endpoint);
@@ -96,8 +102,8 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
     const measured = async (route: AdvancedRequestTiming["route"], run: () => Promise<BrowserFetchResult | undefined>) => {
       const start = performance.now();
       const result = await run();
-      // A Find position read must never send the whole bridge into login recovery.
-      if (result?.status === 401 && safeRequest.endpoint !== "find_geolocation" &&
+      // Unofficial location reads and writes must never send the bridge into login recovery.
+      if (result?.status === 401 && !NO_LOGIN_RECOVERY_ENDPOINTS.has(safeRequest.endpoint) &&
           requestKeeper && requestKeeperUrl !== undefined &&
           this.options.currentKeeper() === requestKeeper && !requestKeeper.isClosed() && requestKeeper.url() === requestKeeperUrl) {
         try { this.options.onAuthenticationFailure?.(requestKeeper, requestKeeperUrl); }
@@ -130,7 +136,7 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
       }))!;
       if (keeperResult.ok) return parseResult(keeperResult, request.endpoint, parser);
       if (request.keeperOnly) throw classifyFailure(request.endpoint, keeperResult);
-      if (safeRequest.method === "POST" && !knownNotSent(keeperResult)) {
+      if (safeRequest.method !== "GET" && !knownNotSent(keeperResult)) {
         throw classifyFailure(request.endpoint, keeperResult);
       }
       if (keeperResult.status === 401) {
@@ -147,7 +153,7 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
     if (this.options.requestJson) {
       const contextResult = await measured("context", () => this.options.requestJson!(safeRequest));
       if (contextResult?.ok) return parseResult(contextResult, request.endpoint, parser);
-      if (safeRequest.method === "POST" && contextResult && !knownNotSent(contextResult)) {
+      if (safeRequest.method !== "GET" && contextResult && !knownNotSent(contextResult)) {
         throw classifyFailure(request.endpoint, contextResult);
       }
       if (contextResult?.status === 401) {
@@ -174,6 +180,14 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
   }
 }
 
+const NO_LOGIN_RECOVERY_ENDPOINTS: ReadonlySet<AdvancedEndpointCategory> = new Set([
+  "find_geolocation",
+  "rules",
+  "location_modes",
+  "location_mode_write",
+  "rule_write"
+]);
+
 function knownNotSent(result: BrowserFetchResult): boolean {
   return result.status === 0 && ["csrf_token_unavailable", "evaluate_unavailable"].includes(result.error ?? "");
 }
@@ -181,7 +195,7 @@ function knownNotSent(result: BrowserFetchResult): boolean {
 async function executePageRequest(
   page: BrowserPageLike,
   request: Required<Pick<AdvancedRequest, "endpoint" | "method" | "path" | "timeoutMs">> &
-    Pick<AdvancedRequest, "body" | "preferAppClient">
+    Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse">
 ): Promise<BrowserFetchResult> {
   if (!page.evaluate) {
     return { ok: false, status: 0, error: "evaluate_unavailable" };
@@ -201,7 +215,7 @@ async function executePageRequest(
           if (input.body !== undefined) {
             headers["content-type"] = "application/json";
           }
-          if (input.method === "POST") {
+          if (input.method !== "GET") {
             const csrfToken = smartThingsCsrfToken();
             if (!csrfToken) {
               return finish({ ok: false, status: 0, error: "csrf_token_unavailable" });
@@ -233,6 +247,9 @@ async function executePageRequest(
             value = await response.json();
           } catch {
             bodyMs = performance.now() - bodyStartedAt;
+            if (response.ok && input.allowEmptyResponse === true) {
+              return finish({ ok: true, status: response.status, value: null });
+            }
             return finish({ ok: false, status: response.status, error: "invalid_json" });
           }
           bodyMs = performance.now() - bodyStartedAt;
@@ -277,7 +294,7 @@ function normalizeRequest(
   request: AdvancedRequest,
   defaultTimeoutMs: number
 ): Required<Pick<AdvancedRequest, "endpoint" | "method" | "path" | "timeoutMs">> &
-  Pick<AdvancedRequest, "body" | "preferAppClient"> {
+  Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse"> {
   let url: URL;
   try {
     url = new URL(request.path, SMARTTHINGS_ORIGIN);
@@ -302,7 +319,8 @@ function normalizeRequest(
     path: `${url.pathname}${url.search}`,
     timeoutMs,
     ...(request.body === undefined ? {} : { body: request.body }),
-    ...(request.preferAppClient === true ? { preferAppClient: true } : {})
+    ...(request.preferAppClient === true ? { preferAppClient: true } : {}),
+    ...(request.allowEmptyResponse === true ? { allowEmptyResponse: true } : {})
   };
 }
 

@@ -4,6 +4,7 @@ import {
   SafeCommandError,
   type SafeCommandService
 } from "../command/command-service.js";
+import type { BridgeLocationAutomation } from "../state/location-automation-store.js";
 
 import {
   PHYSICAL_ACTION_PRESETS,
@@ -40,6 +41,8 @@ export interface BridgeHttpServerOptions {
   auth?: BridgeAuth;
   devices?: DeviceStore;
   commands?: Pick<SafeCommandService, "execute">;
+  /** Location modes and rules, already aliased. */
+  locationAutomations?: () => BridgeLocationAutomation[];
   maintenance?: {
     reloadInventory(): Promise<void>;
     reconnectRealtime(): Promise<void>;
@@ -213,6 +216,7 @@ async function handleBridgeApiRequest(
       const report = createHealthReport(options.store.getSnapshot());
       return writeJson(response, 200, {
         ...options.devices.snapshot(),
+        locationAutomations: options.locationAutomations?.() ?? [],
         ready: report.ready,
         lightPlanSupported: true,
         lightLatestWinsSupported: true,

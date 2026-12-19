@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .location_automation import LocationModeSelectLogic, has_location_modes
 from . import SmartThingsWebConfigEntry
 from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
 from .bridge_client import BridgeClientError, bridge_error_message
@@ -46,6 +47,9 @@ async def async_setup_entry(
                 if unique_id not in known:
                     known.add(unique_id)
                     entities.append(SmartThingsWebCommandSelect(runtime, device, command))
+        if has_location_modes(runtime) and "location_mode" not in known:
+            known.add("location_mode")
+            entities.append(SmartThingsWebLocationModeSelect(runtime))
         if entities:
             async_add_entities(entities)
 
@@ -155,3 +159,7 @@ class SmartThingsWebCommandSelect(CatalogCommandEntityMixin, SmartThingsWebDevic
         if not isinstance(option, str) or option not in self.options:
             raise HomeAssistantError("SmartThings Web catalog option is invalid")
         await self._async_send([option])
+
+
+class SmartThingsWebLocationModeSelect(LocationModeSelectLogic, SelectEntity):
+    """SmartThings location mode (Home, Away, Night...)."""

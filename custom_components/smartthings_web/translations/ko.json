@@ -165,7 +165,11 @@
     "button": {
       "vehicle_hvac_remote_on": { "name": "공조/시동 켜기" },
       "vehicle_hvac_remote_off": { "name": "공조/시동 끄기" },
-      "refresh": { "name": "새로고침" }
+      "refresh": { "name": "새로고침" },
+      "rule_run": { "name": "{rule} 실행" }
+    },
+    "select": {
+      "location_mode": { "name": "위치 모드" }
     },
     "update": {
       "firmware": { "name": "펌웨어" }

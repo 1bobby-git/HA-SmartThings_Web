@@ -80,6 +80,10 @@ import {
 import { StateReconciliationCoordinator } from "./state/reconciliation-coordinator.js";
 import { StateSyncWatchdog } from "./state/state-sync-watchdog.js";
 import { FindGeolocationPoller } from "./state/find-geolocation-poller.js";
+import { LocationAutomationPoller, type LocationAutomationPart } from "./state/location-automation-poller.js";
+import { LocationAutomationStore } from "./state/location-automation-store.js";
+import { LocationAutomationWriter } from "./advanced/location-automation-writer.js";
+import { LocationAutomationCommands } from "./command/location-automation-command.js";
 import { LocationRealtimeAdapter } from "./realtime/location-realtime-adapter.js";
 import {
   ProtocolIntegrityStore,
@@ -122,7 +126,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.86";
+const bridgeVersion = "1.8.87";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -516,10 +520,25 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         )
     }
   );
+  // Location modes and rules: in memory only, published with identifier_ aliases.
+  const locationAutomations = new LocationAutomationStore((raw) => aliases.alias("identifier", raw));
+  const locationAutomationEnabled = deps.config.locationAutomationEnabled ?? true;
+  const locationAutomationCommands = new LocationAutomationCommands({
+    store: locationAutomations,
+    writer: new LocationAutomationWriter(authenticatedSession),
+    reader: {
+      currentMode: (rawLocationId) => advancedInventory.getCurrentLocationMode(rawLocationId),
+      rules: (rawLocationId) => advancedInventory.getVisibleRules(rawLocationId)
+    },
+    rawLocationId: (alias) => volatileIdentifiers.rawLocationId(alias),
+    onChanged: () => devices.publishInventoryChange(),
+    markDue: (alias, part) => locationAutomationPoller.markDue(alias, part)
+  });
   const commands = new CommandConfirmationCoordinator({
     devices,
     status,
     executor: commandExecutor,
+    ...(locationAutomationEnabled ? { locationAutomation: locationAutomationCommands } : {}),
     timeoutMs: deps.config.commandConfirmationTimeoutMs ?? 30_000,
     ...(deps.config.statusRecheckEnabled === false ? {} : { resyncAfterMs: 250 }),
     resync: refreshCommandSnapshot,
@@ -624,6 +643,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     auth,
     devices,
     commands,
+    locationAutomations: () => locationAutomations.snapshot(),
     maintenance: {
       requestNativeLoginPolicyCheck: async () => {
         if (!nativePolicyEnabled) return "disabled";
@@ -862,9 +882,34 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     }
   });
 
+  const readLocationAutomation = async (alias: string, part: LocationAutomationPart): Promise<boolean> => {
+    const raw = volatileIdentifiers.rawLocationId(alias);
+    if (!raw) throw new Error("location_identifier_unavailable");
+    if (part === "modes") return locationAutomations.observeModes(alias, await advancedInventory.getLocationModes(raw));
+    if (part === "rules") return locationAutomations.observeRules(alias, await advancedInventory.getVisibleRules(raw));
+    const changed = locationAutomations.observeCurrentMode(alias, await advancedInventory.getCurrentLocationMode(raw));
+    if (locationAutomations.currentModeUnknown(alias)) locationAutomationPoller.markDue(alias, "modes");
+    return changed;
+  };
+  const locationAutomationPoller = new LocationAutomationPoller({
+    enabled: locationAutomationEnabled,
+    locations: () => {
+      const ids = devices.locationIds();
+      if (locationAutomations.prune(ids)) devices.publishInventoryChange();
+      return ids;
+    },
+    read: readLocationAutomation,
+    onChanged: () => devices.publishInventoryChange(),
+    canRun: () => backgroundReadAllowed() && !reconciliation.snapshot().inFlight,
+    onDiagnostic: (event) => {
+      log.info(`location_automation:${event.part}:${event.outcome}:${event.code ?? ""}:${event.status ?? ""}`);
+    }
+  });
+
   const reconciliationInterval = setInterval(() => {
     void stateSyncWatchdog.tick();
     void findGeolocation.tick();
+    void locationAutomationPoller.tick();
   }, deps.config.heartbeatIntervalMs);
   reconciliationInterval.unref();
   heartbeat();
@@ -967,6 +1012,8 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
           canNavigate: canNavigateKeeper
         });
         volatileIdentifiers.reset();
+        locationAutomations.reset();
+        locationAutomationPoller.reset();
         const recoverSmartThingsWebSocket = await attachContext(
           context,
           keeperManager,

@@ -4,6 +4,13 @@ import {
   advancedEndpoints
 } from "./endpoints.js";
 import { parseFindGeolocation, type FindGeolocation } from "./find-geolocation.js";
+import {
+  parseCurrentMode,
+  parseLocationModes,
+  parseRules,
+  type ParsedLocationModes,
+  type ParsedRule
+} from "./location-automation.js";
 import { mergeDevicePages, parseDevicePage, parseRows } from "./parsers.js";
 import type {
   AdvancedParser,
@@ -116,6 +123,21 @@ export class AdvancedInventoryAdapter {
   previewLightStatus(deviceId: string): Promise<unknown> {
     return this.session.request({ endpoint: "device_status", method: "GET",
       path: advancedEndpoints.deviceStatus(deviceId), timeoutMs: 350, keeperOnly: true }, identity);
+  }
+
+  getLocationModes(locationId: string): Promise<ParsedLocationModes> {
+    return this.session.request({ endpoint: "location_modes", method: "GET",
+      path: advancedEndpoints.locationModes(locationId), timeoutMs: 8_000, keeperOnly: true }, parseLocationModes);
+  }
+
+  getCurrentLocationMode(locationId: string): Promise<string> {
+    return this.session.request({ endpoint: "location_modes", method: "GET",
+      path: advancedEndpoints.locationCurrentMode(locationId), timeoutMs: 8_000, keeperOnly: true }, parseCurrentMode);
+  }
+
+  getVisibleRules(locationId: string): Promise<ParsedRule[]> {
+    return this.session.request({ endpoint: "rules", method: "GET",
+      path: advancedEndpoints.locationRules(locationId), timeoutMs: 15_000, keeperOnly: true }, parseRules);
   }
 
   /** Last known Find position of one raw device id; undefined when none is valid. */

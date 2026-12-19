@@ -25,6 +25,13 @@ export function ADVANCED_DEVICES_NEXT_PAGE_QUERY(page: number): URLSearchParams 
   });
 }
 
+/** Proxy prefixes that serve location modes and rules; writes try them in order. */
+export type AdvancedPrefix = "api" | "clientv1";
+const ADVANCED_PREFIXES: Record<AdvancedPrefix, string> = {
+  api: ADVANCED_API,
+  clientv1: ADVANCED_CLIENT_V1
+};
+
 export const advancedEndpoints = {
   locations: (): string => `${ADVANCED_API}/locations?allowed=true`,
   rooms: (locationId: string): string =>
@@ -48,6 +55,20 @@ export const advancedEndpoints = {
   deviceHistory: (): string => `${ADVANCED_API}/history/devices`,
   rules: (): string => `${ADVANCED_API}/rules`,
   clientRules: (): string => `${ADVANCED_CLIENT_V1}/rules`,
+  locationModes: (locationId: string): string =>
+    `${ADVANCED_API}/locations/${pathToken(locationId, "invalid_location_id")}/modes`,
+  locationCurrentMode: (locationId: string, prefix: AdvancedPrefix = "api"): string =>
+    `${ADVANCED_PREFIXES[prefix]}/locations/${pathToken(locationId, "invalid_location_id")}/modes/current`,
+  locationRules: (locationId: string): string =>
+    `${ADVANCED_CLIENT_V1}/rules?locationId=${pathToken(locationId, "invalid_location_id")}`,
+  ruleStatus: (ruleId: string, enabled: boolean, locationId: string, prefix: AdvancedPrefix): string =>
+    `${ADVANCED_PREFIXES[prefix]}/rules/${pathToken(ruleId, "invalid_rule_id")}/status/${
+      enabled ? "Enabled" : "Disabled"
+    }?locationId=${pathToken(locationId, "invalid_location_id")}`,
+  ruleExecute: (ruleId: string, locationId: string, prefix: AdvancedPrefix): string =>
+    `${ADVANCED_PREFIXES[prefix]}/rules/execute/${pathToken(ruleId, "invalid_rule_id")}?locationId=${
+      pathToken(locationId, "invalid_location_id")
+    }`,
   // Find (tag) positions served by the Advanced proxy; one device per request.
   findGeolocations: (deviceId: string): string =>
     `${ADVANCED_CLIENT_V1}/chaser/geolocations?deviceId=${pathToken(deviceId, "invalid_device_id")}`,

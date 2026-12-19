@@ -165,7 +165,11 @@
     "button": {
       "vehicle_hvac_remote_on": { "name": "Start climate" },
       "vehicle_hvac_remote_off": { "name": "Stop climate" },
-      "refresh": { "name": "Refresh" }
+      "refresh": { "name": "Refresh" },
+      "rule_run": { "name": "Run {rule}" }
+    },
+    "select": {
+      "location_mode": { "name": "Location mode" }
     },
     "update": {
       "firmware": { "name": "Firmware" }

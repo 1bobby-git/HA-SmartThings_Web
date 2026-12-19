@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .location_automation import RuleButtonLogic, location_rules
 from . import SmartThingsWebConfigEntry
 from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
 from .bridge_client import BridgeClientError, bridge_error_message
@@ -66,6 +67,11 @@ async def async_setup_entry(
                 if unique_id not in known:
                     known.add(unique_id)
                     entities.append(SmartThingsWebCommandButton(runtime, device, command))
+        for rule in location_rules(runtime):
+            rule_key = f"rule_{rule.rule_id}_run"
+            if rule_key not in known:
+                known.add(rule_key)
+                entities.append(SmartThingsWebRuleButton(runtime, rule))
         if entities:
             async_add_entities(entities)
 
@@ -222,3 +228,7 @@ class SmartThingsWebVehicleHvacButton(SmartThingsWebDeviceEntity, ButtonEntity):
             )
         except BridgeClientError as err:
             raise HomeAssistantError(bridge_error_message("vehicle climate command", err)) from err
+
+
+class SmartThingsWebRuleButton(RuleButtonLogic, ButtonEntity):
+    """Runs one SmartThings automation rule's actions now."""

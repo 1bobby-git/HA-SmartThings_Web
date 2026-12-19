@@ -157,6 +157,39 @@ class BridgeScene:
 
 
 @dataclass(frozen=True)
+class BridgeLocationMode:
+    """One SmartThings location mode (Home, Away, Night...)."""
+
+    mode_id: str
+    name: str
+    label: str
+
+
+@dataclass(frozen=True)
+class BridgeRule:
+    """One visible SmartThings automation rule."""
+
+    rule_id: str
+    location_id: str
+    name: str
+    enabled: bool
+    execution_location: str | None = None
+    updated_at: str | None = None
+    executed_at: str | None = None
+
+
+@dataclass(frozen=True)
+class BridgeLocationAutomation:
+    """Modes and rules of one location; None means that part was not read yet."""
+
+    location_id: str
+    modes: tuple[BridgeLocationMode, ...] | None = None
+    current_mode_id: str | None = None
+    can_set_mode: bool = False
+    rules: tuple[BridgeRule, ...] | None = None
+
+
+@dataclass(frozen=True)
 class BridgeImageUpdate:
     """One sanitized Bridge camera cache update."""
 
@@ -178,6 +211,7 @@ class BridgeInventory:
     devices: dict[str, BridgeDevice]
     scenes: dict[str, BridgeScene] = field(default_factory=dict)
     device_aliases: dict[str, str] = field(default_factory=dict)
+    location_automations: dict[str, BridgeLocationAutomation] = field(default_factory=dict)
     light_plan_supported: bool = False
     light_latest_wins_supported: bool = False
 
@@ -193,6 +227,7 @@ class BridgeCommandResult:
         "inventory_snapshot",
         "current_state",
         "security_arm_state_event",
+        "advanced_read",
         "accepted_receipt",
     ]
     transport: Literal[
@@ -511,6 +546,12 @@ class SmartThingsWebRuntime:
                 current.device_aliases,
                 latest.device_aliases,
                 devices,
+                authoritative=authoritative,
+            ),
+            location_automations=_merge_location_automations(
+                current.location_automations,
+                latest.location_automations,
+                set(latest.locations),
                 authoritative=authoritative,
             ),
         )
@@ -2593,6 +2634,7 @@ def parse_command_result(
             "inventory_snapshot",
             "current_state",
             "security_arm_state_event",
+            "advanced_read",
             "accepted_receipt",
         }
         or not isinstance(sequence, int)
@@ -2604,13 +2646,16 @@ def parse_command_result(
         return None
     if confirmation == "inventory_snapshot" and target_type != "device":
         return None
+    # Location modes and rules are confirmed by reading them back through Advanced.
+    if confirmation == "advanced_read" and target_type not in {"location", "rule"}:
+        return None
     if status == "confirmed" and confirmation != "device_event":
-        if confirmation not in {"inventory_snapshot", "security_arm_state_event"}:
+        if confirmation not in {"inventory_snapshot", "security_arm_state_event", "advanced_read"}:
             return None
-    if status == "already_confirmed" and confirmation != "current_state":
+    if status == "already_confirmed" and confirmation not in {"current_state", "advanced_read"}:
         return None
     if status == "accepted_unconfirmed":
-        if confirmation != "accepted_receipt" or target_type not in {None, "device"}:
+        if confirmation != "accepted_receipt" or target_type not in {None, "device", "rule"}:
             return None
         expected_lifecycle = "ACCEPTED_UNCONFIRMED"
     else:
@@ -2983,6 +3028,7 @@ def _inventory_discovery_payload(inventory: BridgeInventory) -> tuple[Any, ...]:
         scenes,
         devices,
         tuple(sorted(inventory.device_aliases.items())),
+        tuple(sorted(inventory.location_automations.items())),
     )
 
 
@@ -3068,6 +3114,49 @@ def _merge_locations(
             continue
         merged[location_id] = candidate
     return merged
+
+
+def _merge_location_automations(
+    current: dict[str, BridgeLocationAutomation],
+    latest: dict[str, BridgeLocationAutomation],
+    latest_locations: set[str],
+    *,
+    authoritative: bool,
+) -> dict[str, BridgeLocationAutomation]:
+    """Merge per part: a part the Bridge has not read yet keeps the last value."""
+    merged = (
+        {
+            location_id: item
+            for location_id, item in current.items()
+            if location_id in latest_locations
+        }
+        if authoritative
+        else dict(current)
+    )
+    for location_id, item in latest.items():
+        previous = merged.get(location_id)
+        if previous is not None:
+            modes_read = item.modes is not None
+            item = BridgeLocationAutomation(
+                location_id=location_id,
+                modes=item.modes if modes_read else previous.modes,
+                current_mode_id=(
+                    item.current_mode_id
+                    if modes_read or item.current_mode_id is not None
+                    else previous.current_mode_id
+                ),
+                can_set_mode=item.can_set_mode if modes_read else previous.can_set_mode,
+                rules=item.rules if item.rules is not None else previous.rules,
+            )
+        merged[location_id] = item
+    return merged
+
+
+def location_automation(
+    inventory: BridgeInventory, location_id: str
+) -> BridgeLocationAutomation | None:
+    """Return modes and rules of one location, if the Bridge read them."""
+    return getattr(inventory, "location_automations", {}).get(location_id)
 
 
 def _merge_scenes(

@@ -157,6 +157,28 @@ describe("AuthenticatedSmartThingsSession", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  test("sends a CSRF token on Advanced PUT and accepts an empty write answer only when asked", async () => {
+    const csrfToken = "csrf-token-123";
+    const keeper = new FakePage("https://my.smartthings.com/location", undefined, false, true);
+    const inits: RequestInit[] = [];
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+      inits.push(init);
+      return { ok: true, status: 204, type: "basic", json: async () => { throw new SyntaxError("empty"); } };
+    });
+    vi.stubGlobal("window", { _app: { csrfToken } });
+    vi.stubGlobal("fetch", fetchMock);
+    const session = new AuthenticatedSmartThingsSession({ currentKeeper: () => keeper, openAdvancedPage: vi.fn() });
+    const write = { endpoint: "location_mode_write" as const, method: "PUT" as const,
+      path: "/advanced/cupcake-api/api/locations/loc-1/modes/current", body: { modeId: "mode-1" } };
+    await expect(session.request({ ...write, allowEmptyResponse: true }, (value) => value)).resolves.toBeNull();
+    expect(inits[0]?.method).toBe("PUT");
+    expect(inits[0]?.headers).toEqual({ "content-type": "application/json", "x-csrf-token": csrfToken });
+    await expect(session.request(write, (value) => value)).rejects.toThrow();
+    await expect(session.request({ endpoint: "rules", method: "GET",
+      path: "/advanced/cupcake-api/clientv1/rules?locationId=loc-1", allowEmptyResponse: true }, (value) => value))
+      .rejects.toThrowError("advanced_request_path_invalid");
+  });
+
   test("does not add a CSRF header or request body to Advanced GET requests", async () => {
     const csrfToken = "csrf-token-123";
     const keeper = new FakePage("https://my.smartthings.com/location", undefined, false, true);

@@ -13,7 +13,10 @@ export type AdvancedEndpointCategory =
   | "scenes"
   | "hub"
   | "hub_drivers"
-  | "find_geolocation";
+  | "find_geolocation"
+  | "location_modes"
+  | "location_mode_write"
+  | "rule_write";
 
 export interface AdvancedDeviceRow extends Record<string, unknown> {
   deviceId: string;

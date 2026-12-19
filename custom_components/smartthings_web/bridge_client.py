@@ -27,6 +27,9 @@ from .models import (
     BridgeCommandResult,
     BridgeDevice,
     BridgeInventory,
+    BridgeLocationAutomation,
+    BridgeLocationMode,
+    BridgeRule,
     parse_control,
     parse_device_presentation,
     parse_location,
@@ -515,6 +518,92 @@ class ReadOnlyBridgeClient:
         raise BridgeReadOnlyError("smartthings_web_read_only")
 
 
+_AUTOMATION_ID = re.compile(r"^identifier_[A-Za-z0-9_]{3,64}$")
+_MAX_MODES = 50
+_MAX_RULES = 500
+
+
+def _automation_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 255 or any(ord(char) < 32 or ord(char) == 127 for char in text):
+        return None
+    return text
+
+
+def _automation_time(value: Any) -> str | None:
+    return value if isinstance(value, str) and 0 < len(value) <= 64 else None
+
+
+def parse_location_automations(
+    raw: Any, known_locations: set[str]
+) -> dict[str, BridgeLocationAutomation]:
+    """Parse location modes and rules; anything malformed is dropped, never guessed."""
+    if not isinstance(raw, list):
+        return {}
+    result: dict[str, BridgeLocationAutomation] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        location_id = item.get("locationId")
+        if not isinstance(location_id, str) or location_id not in known_locations:
+            continue
+        modes: tuple[BridgeLocationMode, ...] | None = None
+        current_mode_id: str | None = None
+        can_set_mode = False
+        modes_raw = item.get("modes")
+        if isinstance(modes_raw, dict) and isinstance(modes_raw.get("items"), list):
+            parsed_modes: list[BridgeLocationMode] = []
+            for mode in modes_raw["items"][:_MAX_MODES]:
+                if not isinstance(mode, dict):
+                    continue
+                mode_id = mode.get("id")
+                label = _automation_text(mode.get("label"))
+                name = _automation_text(mode.get("name")) or label
+                if not isinstance(mode_id, str) or not _AUTOMATION_ID.match(mode_id) or not label or not name:
+                    continue
+                if any(existing.mode_id == mode_id for existing in parsed_modes):
+                    continue
+                parsed_modes.append(BridgeLocationMode(mode_id=mode_id, name=name, label=label))
+            modes = tuple(parsed_modes)
+            current = modes_raw.get("currentModeId")
+            if isinstance(current, str) and _AUTOMATION_ID.match(current):
+                current_mode_id = current
+            can_set_mode = modes_raw.get("canSet") is True
+        rules: tuple[BridgeRule, ...] | None = None
+        rules_raw = item.get("rules")
+        if isinstance(rules_raw, dict) and isinstance(rules_raw.get("items"), list):
+            parsed_rules: list[BridgeRule] = []
+            for rule in rules_raw["items"][:_MAX_RULES]:
+                if not isinstance(rule, dict):
+                    continue
+                rule_id = rule.get("id")
+                name = _automation_text(rule.get("name"))
+                enabled = rule.get("enabled")
+                if not isinstance(rule_id, str) or not _AUTOMATION_ID.match(rule_id) or not name or not isinstance(enabled, bool):
+                    continue
+                execution = rule.get("executionLocation")
+                parsed_rules.append(BridgeRule(
+                    rule_id=rule_id,
+                    location_id=location_id,
+                    name=name,
+                    enabled=enabled,
+                    execution_location=execution if execution in {"Local", "Cloud"} else None,
+                    updated_at=_automation_time(rule.get("updatedAt")),
+                    executed_at=_automation_time(rule.get("executedAt")),
+                ))
+            rules = tuple(parsed_rules)
+        result[location_id] = BridgeLocationAutomation(
+            location_id=location_id,
+            modes=modes,
+            current_mode_id=current_mode_id,
+            can_set_mode=can_set_mode,
+            rules=rules,
+        )
+    return result
+
+
 def parse_inventory(raw: dict[str, Any]) -> BridgeInventory:
     """Validate the Bridge inventory response."""
     if raw.get("schemaVersion") != 1 or not isinstance(raw.get("devices"), list):
@@ -603,6 +692,9 @@ def parse_inventory(raw: dict[str, Any]) -> BridgeInventory:
         devices=canonical.devices,
         scenes=scenes,
         device_aliases=canonical.aliases,
+        location_automations=parse_location_automations(
+            raw.get("locationAutomations"), set(locations)
+        ),
         light_plan_supported=raw.get("lightPlanSupported") is True,
         light_latest_wins_supported=raw.get("lightLatestWinsSupported") is True,
     )

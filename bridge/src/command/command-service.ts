@@ -25,9 +25,14 @@ import type { AdvancedCommandDescriptor } from "../advanced/command-catalog-type
 import { safeAdvancedCommandReason } from "../advanced/safe-command-policy.js";
 import { createHealthReport } from "../server/health.js";
 import type { RuntimeStatusStore } from "../state/runtime-state.js";
+import {
+  LocationAutomationError,
+  type LocationAutomationCommands,
+  type LocationAutomationOutcome
+} from "./location-automation-command.js";
 
 export interface SafeCommandRequest {
-  targetType: "device" | "scene" | "location";
+  targetType: "device" | "scene" | "location" | "rule";
   targetId: string;
   deviceId?: string;
   component?: string;
@@ -55,6 +60,7 @@ export interface SafeCommandResult {
     | "inventory_snapshot"
     | "security_arm_state_event"
     | "current_state"
+    | "advanced_read"
     | "accepted_receipt";
   lifecycle:
     | "CONFIRMED_BY_EVENT"
@@ -247,6 +253,8 @@ interface SafeCommandServiceOptions {
   /** Browser identity: cached proof must not cross a keeper/session replacement. */
   lightDispatchScope?: () => unknown;
   resync: (request?: CommandResyncRequest) => Promise<CommandResyncEvidence | undefined>;
+  /** Location modes and rules; absent means those commands are unsupported. */
+  locationAutomation?: LocationAutomationCommands;
   onLocationDiagnostic?: (diagnostic: {
     phase: "dispatching" | "waiting" | "confirmed" | "failed" | "transition_disarming" | "transition_disarmed" | "transition_failed";
     action: LocationAction;
@@ -486,6 +494,10 @@ export class SafeCommandService {
     const locationNames = Object.fromEntries(
       (snapshot?.locations ?? []).map((location) => [location.id, location.name])
     );
+    if (request.targetType === "rule" ||
+        (request.targetType === "location" && request.command === "setMode")) {
+      return await this.#executeLocationAutomation(request);
+    }
     if (request.targetType === "scene") return await this.#executeScene(request, snapshot!, locationNames);
     if (request.targetType === "location") return await this.#executeLocation(request, snapshot!, locationNames);
     const startedAt = Date.now();
@@ -1141,6 +1153,32 @@ export class SafeCommandService {
     );
   }
 
+  async #executeLocationAutomation(request: SafeCommandRequest): Promise<SafeCommandResult> {
+    const commands = this.options.locationAutomation;
+    if (!commands) throw new SafeCommandError("unsupported_command");
+    let outcome: LocationAutomationOutcome;
+    try {
+      if (request.targetType === "location") {
+        outcome = await commands.setMode(request.targetId, request.arguments[0] as string);
+      } else if (request.command === "enable" || request.command === "disable") {
+        outcome = await commands.setRuleEnabled(request.targetId, request.command === "enable");
+      } else if (request.command === "execute") {
+        outcome = await commands.executeRule(request.targetId);
+      } else {
+        throw new SafeCommandError("unsupported_command");
+      }
+    } catch (error) {
+      if (error instanceof LocationAutomationError) throw new SafeCommandError(error.code);
+      throw commandError(error);
+    }
+    const sequence = this.options.devices.currentSequence();
+    if (outcome === "accepted_unconfirmed") return acceptedUnconfirmed(request.clientRequestId, sequence, "advanced");
+    if (outcome === "already_confirmed") {
+      return { ...alreadyConfirmed(request.clientRequestId, sequence), transport: "advanced", confirmation: "advanced_read" };
+    }
+    return confirmed(request.clientRequestId, sequence, "advanced_read", "advanced");
+  }
+
   async #executeLocation(
     request: SafeCommandRequest,
     snapshot: ReturnType<DeviceStore["snapshot"]>,
@@ -1260,9 +1298,17 @@ function validateRequest(input: unknown): SafeCommandRequest {
   const keys = Object.keys(input);
   if ("targetType" in input || "targetId" in input) {
     if (keys.some((key) => !newRequestKeys.includes(key as (typeof newRequestKeys)[number]))) throw new SafeCommandError("unknown_key");
-    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location") throw new SafeCommandError("unsupported_command");
+    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location" && input.targetType !== "rule") throw new SafeCommandError("unsupported_command");
     if (typeof input.targetId !== "string" || !targetPattern.test(input.targetId)) throw new SafeCommandError("invalid_device_id");
-    if (input.targetType === "scene" && !input.targetId.startsWith("identifier_")) throw new SafeCommandError("unsupported_command");
+    if ((input.targetType === "scene" || input.targetType === "rule") && !input.targetId.startsWith("identifier_")) throw new SafeCommandError("unsupported_command");
+    if (input.targetType === "rule" && input.command !== "enable" && input.command !== "disable" && input.command !== "execute") throw new SafeCommandError("unsupported_command");
+    if (input.targetType === "location" && !input.targetId.startsWith("loc_")) throw new SafeCommandError("unsupported_command");
+    if (input.targetType === "location" && input.command === "setMode") {
+      if (!Array.isArray(input.arguments) || input.arguments.length !== 1 || typeof input.arguments[0] !== "string" ||
+          !/^identifier_[A-Za-z0-9_]{3,64}$/u.test(input.arguments[0])) throw new SafeCommandError("invalid_arguments");
+    } else if (input.targetType === "rule" && (!Array.isArray(input.arguments) || input.arguments.length !== 0)) {
+      throw new SafeCommandError("invalid_arguments");
+    }
     return normalizeRequest(input.targetType, input.targetId, input);
   }
   if (keys.some((key) => !oldRequestKeys.includes(key as (typeof oldRequestKeys)[number]))) throw new SafeCommandError("unknown_key");

@@ -16,6 +16,7 @@ export interface BridgeConfig {
   keepSignedInEnabled?: boolean;
   findGeolocationEnabled?: boolean;
   findGeolocationIntervalMs?: number;
+  locationAutomationEnabled?: boolean;
 }
 
 export function readBridgeConfig(
@@ -74,6 +75,10 @@ export function readBridgeConfig(
         120,
         3_600
       ) * 1_000,
+    locationAutomationEnabled: parseBoolean(
+      env.STW_LOCATION_AUTOMATION_ENABLED ?? String(options.location_automation_enabled ?? true),
+      "STW_LOCATION_AUTOMATION_ENABLED"
+    ),
     debugProtocolLogging: parseBoolean(
       env.STW_DEBUG_PROTOCOL_LOGGING ?? String(options.debug_protocol_logging ?? false),
       "STW_DEBUG_PROTOCOL_LOGGING"

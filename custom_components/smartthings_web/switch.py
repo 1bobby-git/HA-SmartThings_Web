@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .location_automation import RuleSwitchLogic, location_rules
 from . import SmartThingsWebConfigEntry
 from .bridge_client import BridgeClientError, bridge_error_message
 from .entity import SmartThingsWebEntity, migrate_entity_original_name
@@ -86,6 +87,11 @@ async def async_setup_entry(
                             name_override=name_override,
                         )
                     )
+        for rule in location_rules(runtime):
+            rule_key = f"rule_{rule.rule_id}"
+            if rule_key not in known:
+                known.add(rule_key)
+                entities.append(SmartThingsWebRuleSwitch(runtime, rule))
         if entities:
             async_add_entities(entities)
 
@@ -314,3 +320,7 @@ class SmartThingsWebVehicleSwitch(SmartThingsWebEntity, SwitchEntity):
             )
         except BridgeClientError as err:
             raise HomeAssistantError(bridge_error_message("vehicle command", err)) from err
+
+
+class SmartThingsWebRuleSwitch(RuleSwitchLogic, SwitchEntity):
+    """Turns one SmartThings automation rule on or off (disabled by default)."""

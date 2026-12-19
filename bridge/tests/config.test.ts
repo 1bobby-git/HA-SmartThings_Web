@@ -22,7 +22,8 @@ describe("readBridgeConfig", () => {
       debugProtocolLogging: false,
       keepSignedInEnabled: true,
       findGeolocationEnabled: true,
-      findGeolocationIntervalMs: 300_000
+      findGeolocationIntervalMs: 300_000,
+      locationAutomationEnabled: true
     });
   });
 
@@ -101,7 +102,8 @@ describe("readBridgeConfig", () => {
         inventory_reconciliation_interval: 7200,
         debug_protocol_logging: true,
         find_geolocation_enabled: false,
-        find_geolocation_interval: 900
+        find_geolocation_interval: 900,
+        location_automation_enabled: false
       })
     );
     try {
@@ -112,7 +114,8 @@ describe("readBridgeConfig", () => {
         inventoryReconciliationIntervalMs: 7_200_000,
         debugProtocolLogging: true,
         findGeolocationEnabled: false,
-        findGeolocationIntervalMs: 900_000
+        findGeolocationIntervalMs: 900_000,
+        locationAutomationEnabled: false
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

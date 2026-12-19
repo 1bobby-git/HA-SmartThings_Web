@@ -1,6 +1,6 @@
 {
   "name": "ha-smartthings-web",
-  "version": "1.8.86",
+  "version": "1.8.87",
   "private": true,
   "type": "module",
   "packageManager": "npm@11.12.1",

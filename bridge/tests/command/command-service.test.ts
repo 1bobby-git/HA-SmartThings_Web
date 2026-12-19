@@ -4909,3 +4909,64 @@ describe("air conditioner catalog commands", () => {
     }
   });
 });
+
+describe("SafeCommandService location modes and rules", () => {
+  const automation = () => ({
+    setMode: vi.fn(async () => "confirmed" as const),
+    setRuleEnabled: vi.fn(async () => "confirmed" as const),
+    executeRule: vi.fn(async () => "accepted_unconfirmed" as const)
+  });
+  const service = (locationAutomation?: ReturnType<typeof automation>) => new SafeCommandService({
+    devices: readyDeviceStore(), status: connectedStatus(), executor: {}, timeoutMs: 300,
+    resync: async () => undefined,
+    ...(locationAutomation ? { locationAutomation: locationAutomation as never } : {})
+  });
+
+  test("routes a mode change and confirms it by an Advanced read", async () => {
+    const commands = automation();
+    await expect(service(commands).execute({ targetType: "location", targetId: "loc_001", command: "setMode",
+      arguments: ["identifier_mode_away"], clientRequestId: "mode_request_0001" })).resolves.toMatchObject({
+      status: "confirmed", transport: "advanced", confirmation: "advanced_read", lifecycle: "CONFIRMED_BY_STATUS"
+    });
+    expect(commands.setMode).toHaveBeenCalledWith("loc_001", "identifier_mode_away");
+  });
+
+  test("routes rule enable, disable and run", async () => {
+    const commands = automation();
+    const target = service(commands);
+    await target.execute({ targetType: "rule", targetId: "identifier_rule_1", command: "disable",
+      arguments: [], clientRequestId: "rule_request_0001" });
+    await expect(target.execute({ targetType: "rule", targetId: "identifier_rule_1", command: "execute",
+      arguments: [], clientRequestId: "rule_request_0002" })).resolves.toMatchObject({
+      status: "accepted_unconfirmed", confirmation: "accepted_receipt", transport: "advanced"
+    });
+    expect(commands.setRuleEnabled).toHaveBeenCalledWith("identifier_rule_1", false);
+    expect(commands.executeRule).toHaveBeenCalledWith("identifier_rule_1");
+  });
+
+  test("rejects malformed mode and rule requests before any action", async () => {
+    const commands = automation();
+    const target = service(commands);
+    await expect(target.execute({ targetType: "location", targetId: "loc_001", command: "setMode",
+      arguments: ["Away"], clientRequestId: "mode_request_bad1" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(target.execute({ targetType: "rule", targetId: "identifier_rule_1", command: "delete",
+      arguments: [], clientRequestId: "rule_request_bad1" })).rejects.toMatchObject({ code: "unsupported_command" });
+    await expect(target.execute({ targetType: "rule", targetId: "dev_001", command: "execute",
+      arguments: [], clientRequestId: "rule_request_bad2" })).rejects.toMatchObject({ code: "unsupported_command" });
+    await expect(target.execute({ targetType: "rule", targetId: "identifier_rule_1", command: "execute",
+      arguments: [1], clientRequestId: "rule_request_bad3" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(commands.setMode).not.toHaveBeenCalled();
+    expect(commands.executeRule).not.toHaveBeenCalled();
+  });
+
+  test("is unsupported when location automation is off and maps its errors", async () => {
+    await expect(service().execute({ targetType: "rule", targetId: "identifier_rule_1", command: "execute",
+      arguments: [], clientRequestId: "rule_request_off1" })).rejects.toMatchObject({ code: "unsupported_command" });
+    const { LocationAutomationError } = await import("../../src/command/location-automation-command.js");
+    const commands = automation();
+    commands.setMode.mockRejectedValueOnce(new LocationAutomationError("command_confirmation_timeout") as never);
+    await expect(service(commands).execute({ targetType: "location", targetId: "loc_001", command: "setMode",
+      arguments: ["identifier_mode_away"], clientRequestId: "mode_request_err1" }))
+      .rejects.toMatchObject({ code: "command_confirmation_timeout" });
+  });
+});
