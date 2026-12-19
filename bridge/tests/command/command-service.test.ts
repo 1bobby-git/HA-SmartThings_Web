@@ -5007,3 +5007,23 @@ describe("SafeCommandService hub actions", () => {
     expect(actions.reboot).not.toHaveBeenCalled();
   });
 });
+
+describe("SafeCommandService device preferences", () => {
+  test("routes one validated preference write and maps its errors", async () => {
+    const set = vi.fn(async () => "confirmed" as const);
+    const service = new SafeCommandService({ devices: readyDeviceStore(), status: connectedStatus(), executor: {},
+      timeoutMs: 300, resync: async () => undefined, devicePreferences: { set } });
+    await expect(service.execute({ targetType: "preference", targetId: "dev_001", command: "set",
+      arguments: ["onOffReports", 600], clientRequestId: "pref_request_01" })).resolves.toMatchObject({
+      status: "confirmed", confirmation: "advanced_read" });
+    expect(set).toHaveBeenCalledWith("dev_001", "onOffReports", 600);
+    await expect(service.execute({ targetType: "preference", targetId: "dev_001", command: "set",
+      arguments: ["onOffReports", { nested: true }], clientRequestId: "pref_request_02" }))
+      .rejects.toMatchObject({ code: "invalid_arguments" });
+    set.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "invalid_arguments" }));
+    await expect(service.execute({ targetType: "preference", targetId: "dev_001", command: "set",
+      arguments: ["onOffReports", 1], clientRequestId: "pref_request_03" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(service.execute({ targetType: "preference", targetId: "dev_999", command: "set",
+      arguments: ["onOffReports", 1], clientRequestId: "pref_request_04" })).rejects.toMatchObject({ code: "device_not_found" });
+  });
+});

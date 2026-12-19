@@ -179,6 +179,23 @@ describe("AuthenticatedSmartThingsSession", () => {
       .rejects.toThrowError("advanced_request_path_invalid");
   });
 
+  test("sends only an allowlisted SmartThings API version in Accept", async () => {
+    const keeper = new FakePage("https://my.smartthings.com/location", undefined, false, true);
+    const inits: RequestInit[] = [];
+    vi.stubGlobal("window", { _app: { csrfToken: "csrf-token-123" } });
+    vi.stubGlobal("fetch", vi.fn(async (_path: string, init: RequestInit) => {
+      inits.push(init);
+      return { ok: true, status: 200, type: "basic", json: async () => ({ values: {} }) };
+    }));
+    const session = new AuthenticatedSmartThingsSession({ currentKeeper: () => keeper, openAdvancedPage: vi.fn() });
+    const read = { endpoint: "device_preferences" as const, method: "GET" as const,
+      path: "/advanced/cupcake-api/api/devices/device-a/preferences" };
+    await session.request({ ...read, apiVersion: "20170916" }, (value) => value);
+    expect(inits[0]?.headers).toEqual({ accept: "application/vnd.smartthings+json;v=20170916" });
+    await expect(session.request({ ...read, apiVersion: "1;x=y" as never }, (value) => value))
+      .rejects.toThrowError("advanced_request_path_invalid");
+  });
+
   test("does not add a CSRF header or request body to Advanced GET requests", async () => {
     const csrfToken = "csrf-token-123";
     const keeper = new FakePage("https://my.smartthings.com/location", undefined, false, true);

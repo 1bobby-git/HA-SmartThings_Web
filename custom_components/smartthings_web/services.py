@@ -25,6 +25,7 @@ from .const import (
     SERVICE_LIST_COMMANDS,
     SERVICE_LIST_INSTALLED_APPS,
     SERVICE_RECONNECT_REALTIME,
+    SERVICE_SET_DEVICE_PREFERENCE,
     SERVICE_REFRESH_DEVICE,
     SERVICE_RELOAD_INVENTORY,
     SERVICE_SPEAK,
@@ -145,6 +146,24 @@ DEVICE_HISTORY_SCHEMA = vol.Schema(
     },
     extra=vol.PREVENT_EXTRA,
 )
+def _preference_value(value: Any) -> str | int | float | bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and isfinite(value):
+        return int(value) if isinstance(value, float) and value.is_integer() and abs(value) < 2**53 else value
+    if isinstance(value, str) and len(value) <= 1024 and not _CONTROL_CHARS_PATTERN.search(value):
+        return value
+    raise vol.Invalid("value")
+
+
+SET_DEVICE_PREFERENCE_SCHEMA = vol.Schema(
+    {
+        vol.Required("device_id"): _DEVICE_TARGET,
+        vol.Required("name"): vol.Match(r"^[A-Za-z0-9_.:-]{1,128}$"),
+        vol.Required("value"): _preference_value,
+    },
+    extra=vol.PREVENT_EXTRA,
+)
 DEVICE_PREFERENCES_SCHEMA = vol.Schema(
     {vol.Required("device_id"): _DEVICE_TARGET}, extra=vol.PREVENT_EXTRA
 )
@@ -201,6 +220,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 SERVICE_GET_DEVICE_PREFERENCES,
                 async_handle_get_device_preferences,
                 DEVICE_PREFERENCES_SCHEMA,
+            ),
+            (
+                SERVICE_SET_DEVICE_PREFERENCE,
+                async_handle_set_device_preference,
+                SET_DEVICE_PREFERENCE_SCHEMA,
             ),
             (
                 SERVICE_GET_LOCATION_INFO,
@@ -412,6 +436,19 @@ async def async_handle_get_device_preferences(
     except BridgeClientError as err:
         _raise_bridge_error("get_device_preferences", err)
     return {"device_id": device_id, "preferences": preferences}
+
+
+async def async_handle_set_device_preference(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Change one device setting the way the SmartThings app does, confirmed by reading it back."""
+    device_id = _bridge_alias_for_device(hass, call.data["device_id"])
+    runtime = _runtime_for_device(hass, device_id)
+    if runtime is None:
+        _raise_device_not_found()
+    await _async_execute(
+        runtime, "set_device_preference",
+        target_type="preference", target_id=device_id, command="set",
+        arguments=[call.data["name"], call.data["value"]],
+    )
 
 
 def _location_runtimes(hass: HomeAssistant) -> list[Any]:

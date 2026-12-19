@@ -120,6 +120,7 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "get_device_history",
                 "get_device_preferences",
+                "set_device_preference",
                 "get_location_info",
                 "list_installed_apps",
                 "list_commands",
@@ -174,6 +175,31 @@ class SmartThingsWebServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["preferences"], [{"name": "mode", "value": "fast"}])
         with self.assertRaises(Exception):
             registrations["get_device_history"][1]({"device_id": "dev_001", "limit": 50})
+
+    async def test_set_device_preference_sends_one_preference_command(self) -> None:
+        registrations: dict[str, object] = {}
+        services = SimpleNamespace(
+            has_service=lambda _domain, _service: False,
+            async_register=lambda _domain, service, handler, schema, **_kwargs: registrations.__setitem__(
+                service, (handler, schema)
+            ),
+        )
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        runtime = SimpleNamespace(client=client, inventory=SimpleNamespace(devices={"dev_001": object()}))
+        hass = SimpleNamespace(
+            services=services,
+            config_entries=SimpleNamespace(async_entries=lambda _domain: [SimpleNamespace(runtime_data=runtime)]),
+        )
+        await async_setup_services(hass)
+        handler, schema = registrations["set_device_preference"]
+        await handler(SimpleNamespace(data=schema({"device_id": "dev_001", "name": "onOffReports", "value": 600.0})))
+        client.async_execute_command.assert_awaited_once_with(
+            target_type="preference", target_id="dev_001", command="set", arguments=["onOffReports", 600]
+        )
+        for bad in ({"device_id": "dev_001", "name": "a b", "value": 1},
+                    {"device_id": "dev_001", "name": "x", "value": {"nested": 1}}):
+            with self.assertRaises(Exception):
+                schema(bad)
 
     async def test_location_info_and_installed_apps_cover_each_location_once(self) -> None:
         registrations: dict[str, object] = {}

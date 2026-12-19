@@ -1,14 +1,8 @@
 import type { AuthenticatedAdvancedSession } from "./authenticated-session.js";
-import { AdvancedSessionError } from "./authenticated-session.js";
 import { advancedEndpoints, type AdvancedPrefix } from "./endpoints.js";
+import { sendWithPrefixHop } from "./prefix-hop.js";
 
-const HOP_STATUSES = new Set([404, 405, 501]);
 const WRITE_TIMEOUT_MS = 10_000;
-
-function hops(error: unknown): boolean {
-  return error instanceof AdvancedSessionError && error.code === "advanced_http_error" &&
-    typeof error.status === "number" && HOP_STATUSES.has(error.status);
-}
 
 const accept = (): true => true;
 
@@ -47,20 +41,11 @@ export class LocationAutomationWriter {
     prefixes: readonly AdvancedPrefix[],
     build: (prefix: AdvancedPrefix) => { endpoint: "location_mode_write" | "rule_write"; path: string; body?: unknown }
   ): Promise<void> {
-    let last: unknown;
-    for (const prefix of prefixes) {
+    await sendWithPrefixHop(prefixes, async (prefix) => {
       const request = build(prefix);
-      try {
-        await this.session.request({
-          ...request, method: "PUT", timeoutMs: WRITE_TIMEOUT_MS,
-          allowEmptyResponse: true
-        }, accept);
-        return;
-      } catch (error) {
-        last = error;
-        if (!hops(error)) throw error;
-      }
-    }
-    throw last;
+      await this.session.request({
+        ...request, method: "PUT", timeoutMs: WRITE_TIMEOUT_MS, allowEmptyResponse: true
+      }, accept);
+    });
   }
 }

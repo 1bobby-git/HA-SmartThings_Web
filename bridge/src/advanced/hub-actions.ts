@@ -1,15 +1,9 @@
 import type { AuthenticatedAdvancedSession } from "./authenticated-session.js";
-import { AdvancedSessionError } from "./authenticated-session.js";
 import { advancedEndpoints, type AdvancedPrefix } from "./endpoints.js";
+import { sendWithPrefixHop } from "./prefix-hop.js";
 
-const MISSING_ROUTE = new Set([404, 405, 501]);
 const PREFIXES: readonly AdvancedPrefix[] = ["api", "clientv1"];
 const accept = (): true => true;
-
-function missingRoute(error: unknown): boolean {
-  return error instanceof AdvancedSessionError && error.code === "advanced_http_error" &&
-    typeof error.status === "number" && MISSING_ROUTE.has(error.status);
-}
 
 /**
  * Hub Ping and Reboot as the Advanced web's hub page sends them. A request
@@ -44,17 +38,7 @@ export class HubActions {
     }, accept));
   }
 
-  async #each(send: (prefix: AdvancedPrefix) => Promise<unknown>): Promise<void> {
-    let last: unknown;
-    for (const prefix of PREFIXES) {
-      try {
-        await send(prefix);
-        return;
-      } catch (error) {
-        last = error;
-        if (!missingRoute(error)) throw error;
-      }
-    }
-    throw last;
+  #each(send: (prefix: AdvancedPrefix) => Promise<unknown>): Promise<void> {
+    return sendWithPrefixHop(PREFIXES, send);
   }
 }

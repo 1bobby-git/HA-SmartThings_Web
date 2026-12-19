@@ -192,3 +192,23 @@ get_location_info:
 list_installed_apps:
   name: List installed apps
   description: Return the SmartThings apps installed in each configured location (name, type, status, dates), read now from SmartThings Advanced.
+set_device_preference:
+  name: Set device setting
+  description: Change one SmartThings device setting (preference), checked against the device's own definition and confirmed by reading it back. Names and allowed values come from get_device_preferences.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          integration: smartthings_web
+    name:
+      name: Setting name
+      required: true
+      selector:
+        text:
+    value:
+      name: Value
+      required: true
+      selector:
+        object:

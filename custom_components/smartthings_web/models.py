@@ -2663,7 +2663,7 @@ def parse_command_result(
     if confirmation == "inventory_snapshot" and target_type != "device":
         return None
     # Location modes and rules are confirmed by reading them back through Advanced.
-    if confirmation == "advanced_read" and target_type not in {"location", "rule"}:
+    if confirmation == "advanced_read" and target_type not in {"location", "rule", "hub", "preference"}:
         return None
     if status == "confirmed" and confirmation != "device_event":
         if confirmation not in {"inventory_snapshot", "security_arm_state_event", "advanced_read"}:
@@ -2671,7 +2671,7 @@ def parse_command_result(
     if status == "already_confirmed" and confirmation not in {"current_state", "advanced_read"}:
         return None
     if status == "accepted_unconfirmed":
-        if confirmation != "accepted_receipt" or target_type not in {None, "device", "rule"}:
+        if confirmation != "accepted_receipt" or target_type not in {None, "device", "rule", "hub"}:
             return None
         expected_lifecycle = "ACCEPTED_UNCONFIRMED"
     else:
@@ -3340,6 +3340,17 @@ def uncontrolled_switch_state(device: BridgeDevice, state: BridgeState) -> bool:
         and not is_climate_device(device)
         and control_kind(device, state) is None
     )
+
+
+def catalog_power_commands(
+    device: BridgeDevice, state: BridgeState
+) -> tuple[BridgeCommandDescriptor, BridgeCommandDescriptor] | None:
+    """The exact on/off catalog pair for a power state no observed toggle controls."""
+    if not uncontrolled_switch_state(device, state):
+        return None
+    on = _air_conditioner_power_command(device, state, "on")
+    off = _air_conditioner_power_command(device, state, "off")
+    return (on, off) if on is not None and off is not None else None
 
 
 def is_readonly_appliance_switch(device: BridgeDevice) -> bool:

@@ -40,6 +40,8 @@ export const advancedEndpoints = {
   deviceStatus: (deviceId: string): string => `${deviceBase(deviceId)}/status`,
   deviceHealth: (deviceId: string): string => `${deviceBase(deviceId)}/health`,
   devicePreferences: (deviceId: string): string => `${deviceBase(deviceId)}/preferences`,
+  devicePreference: (deviceId: string, name: string): string =>
+    `${deviceBase(deviceId)}/preferences/${pathToken(name, "invalid_preference_name")}`,
   // The Advanced web reads titled preference definitions with values from clientv1.
   deviceClientPreferences: (deviceId: string): string =>
     `${ADVANCED_CLIENT_V1}/devices/${pathToken(deviceId, "invalid_device_id")}/preferences`,

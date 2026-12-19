@@ -16,6 +16,7 @@ from .models import (
     BridgeDevice,
     BridgeState,
     SmartThingsWebRuntime,
+    catalog_power_commands,
     control_supports_command,
     control_kind,
     primary_switch_state,
@@ -56,6 +57,12 @@ async def async_setup_entry(
                     if unique_id not in known:
                         known.add(unique_id)
                         entities.append(SmartThingsWebVehicleSwitch(runtime, device, state, vehicle_toggle))
+                    continue
+                if catalog_power_commands(device, state) is not None:
+                    # No observed toggle, but the catalog has the exact on/off pair.
+                    if unique_id not in known:
+                        known.add(unique_id)
+                        entities.append(SmartThingsWebCatalogPowerSwitch(runtime, device, state))
                     continue
                 control = toggle_control_for_state(device, state)
                 primary_switch = control_kind(device, state) == "switch"
@@ -324,3 +331,51 @@ class SmartThingsWebVehicleSwitch(SmartThingsWebEntity, SwitchEntity):
 
 class SmartThingsWebRuleSwitch(RuleSwitchLogic, SwitchEntity):
     """Turns one SmartThings automation rule on or off (disabled by default)."""
+
+
+class SmartThingsWebCatalogPowerSwitch(SmartThingsWebEntity, SwitchEntity):
+    """Power for a device with no observed toggle, sent through its exact catalog on/off pair."""
+
+    def __init__(self, runtime: SmartThingsWebRuntime, device: BridgeDevice, state: BridgeState) -> None:
+        super().__init__(runtime, device, state, None)
+
+    @property
+    def available(self) -> bool:
+        device = self.bridge_device
+        state = device.states.get(self.state_key) if device is not None else None
+        return super().available and state is not None and catalog_power_commands(device, state) is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        state = self.bridge_state
+        if state is None or state.value not in {"on", "off"}:
+            return None
+        return state.value == "on"
+
+    async def async_turn_on(self, **kwargs: object) -> None:
+        await self._async_power(True)
+
+    async def async_turn_off(self, **kwargs: object) -> None:
+        await self._async_power(False)
+
+    async def _async_power(self, on: bool) -> None:
+        device = self.bridge_device
+        state = self.bridge_state
+        commands = catalog_power_commands(device, state) if device is not None and state is not None else None
+        if commands is None or state is None:
+            raise HomeAssistantError("SmartThings Web power control is unavailable")
+        descriptor = commands[0] if on else commands[1]
+        try:
+            await self.runtime.client.async_execute_command(
+                target_type="device",
+                target_id=self.device_id,
+                component=descriptor.component,
+                capability=descriptor.capability,
+                attribute=state.attribute,
+                command=descriptor.command,
+                arguments=[],
+                require_advanced=True,
+                confirm=True,
+            )
+        except BridgeClientError as err:
+            raise HomeAssistantError(bridge_error_message("power command", err)) from err

@@ -19,6 +19,7 @@ from .models import (
     is_readonly_appliance_switch,
     location_name,
     uncontrolled_switch_state,
+    catalog_power_commands,
     occupancy_source_states,
     occupancy_value,
     people_count_value,
@@ -284,7 +285,11 @@ def _binary_sensor_candidates(
         if (
             state.attribute == "switch"
             and not is_readonly_appliance_switch(device)
-            and not (uncontrolled_switch_state(device, state) and vehicle_toggle_for_state(device, state) is None)
+            and not (
+                uncontrolled_switch_state(device, state)
+                and vehicle_toggle_for_state(device, state) is None
+                and catalog_power_commands(device, state) is None
+            )
         ):
             description = None
         if description is not None and state.attribute != "occupancy":

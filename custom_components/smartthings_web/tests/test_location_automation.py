@@ -118,6 +118,12 @@ class LocationAutomationParseTests(unittest.TestCase):
                     "lifecycle": "ACCEPTED_UNCONFIRMED"}
         self.assertIsNotNone(parse_command_result(accepted, "ha_1", "rule"))
         self.assertIsNone(parse_command_result(accepted, "ha_1", "location"))
+        # Hub ping is confirmed by its answer; reboot and Z-Wave repair are only accepted.
+        self.assertIsNotNone(parse_command_result(raw, "ha_1", "hub"))
+        self.assertIsNotNone(parse_command_result(accepted, "ha_1", "hub"))
+        self.assertIsNotNone(parse_command_result(raw, "ha_1", "preference"))
+        self.assertIsNotNone(parse_command_result(already, "ha_1", "preference"))
+        self.assertIsNone(parse_command_result(accepted, "ha_1", "preference"))
 
 
 def _runtime(raw: dict | None = None) -> SmartThingsWebRuntime:
@@ -140,6 +146,27 @@ class DeviceReadParseTests(unittest.TestCase):
         with self.assertRaises(bridge_client.BridgeClientError):
             bridge_client._parse_device_read({"schemaVersion": 1, "deviceId": "dev_002", "events": []},
                                              "dev_001", "events", bridge_client._HISTORY_KEYS)
+
+
+class CatalogPowerTests(unittest.TestCase):
+    def test_uncontrolled_power_uses_the_exact_catalog_pair(self) -> None:
+        from smartthings_web.models import (
+            BridgeCommandDescriptor, BridgeDevice, BridgeState, catalog_power_commands, uncontrolled_switch_state,
+        )
+
+        state = BridgeState("main", "identifier_sw", "switch", "off", None, None, capability_role="switch")
+
+        def descriptor(command: str) -> BridgeCommandDescriptor:
+            return BridgeCommandDescriptor("main", "identifier_sw", 1, command, (), "advanced", "state", command, "catalog")
+
+        device = BridgeDevice("dev_001", "loc_001", None, "Plug", "zigbee", True,
+                              states={state.key: state}, commands=(descriptor("on"), descriptor("off")))
+        self.assertTrue(uncontrolled_switch_state(device, state))
+        on, off = catalog_power_commands(device, state)
+        self.assertEqual((on.command, off.command), ("on", "off"))
+        only_on = BridgeDevice("dev_001", "loc_001", None, "Plug", "zigbee", True,
+                               states={state.key: state}, commands=(descriptor("on"),))
+        self.assertIsNone(catalog_power_commands(only_on, state))
 
 
 class LocationAutomationMergeTests(unittest.TestCase):

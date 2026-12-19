@@ -85,6 +85,7 @@ import { LocationAutomationStore } from "./state/location-automation-store.js";
 import { LocationAutomationWriter } from "./advanced/location-automation-writer.js";
 import { LocationAutomationCommands } from "./command/location-automation-command.js";
 import { HubActions } from "./advanced/hub-actions.js";
+import { DevicePreferenceWriter } from "./advanced/device-preference-writer.js";
 import { LocationRealtimeAdapter } from "./realtime/location-realtime-adapter.js";
 import {
   ProtocolIntegrityStore,
@@ -127,7 +128,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.92";
+const bridgeVersion = "1.8.93";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -522,6 +523,9 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     }
   );
   const hubActions = new HubActions(authenticatedSession);
+  const preferenceWriter = new DevicePreferenceWriter(
+    authenticatedSession, (rawDeviceId) => advancedInventory.readDevicePreferences(rawDeviceId)
+  );
   // Location modes and rules: in memory only, published with identifier_ aliases.
   const locationAutomations = new LocationAutomationStore((raw) => aliases.alias("identifier", raw));
   const locationAutomationEnabled = deps.config.locationAutomationEnabled ?? true;
@@ -541,6 +545,16 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     status,
     executor: commandExecutor,
     ...(locationAutomationEnabled ? { locationAutomation: locationAutomationCommands } : {}),
+    devicePreferences: {
+      set: async (alias, name, value) => {
+        const raw = volatileIdentifiers.rawDeviceId(alias);
+        if (!raw) throw new Error("device_identifier_unavailable");
+        const outcome = await preferenceWriter.set(raw, name, value);
+        // Outcome only: preference names and values stay out of the log.
+        log.info(`device_preference:set:${outcome}`);
+        return outcome;
+      }
+    },
     hubActions: {
       ping: async (alias) => {
         const raw = volatileIdentifiers.rawDeviceId(alias);

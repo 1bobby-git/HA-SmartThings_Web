@@ -12,11 +12,19 @@ export interface AdvancedRequest {
   timeoutMs?: number;
   /** A write whose 2xx answer may have no JSON body (mode change, rule status). */
   allowEmptyResponse?: boolean;
+  /**
+   * The SmartThings API version some Advanced proxy routes require in Accept
+   * (device preferences answer 406 without it). Only listed versions are sent.
+   */
+  apiVersion?: AdvancedApiVersion;
   /** Optional READ-only fast path: never open a fallback page for this request. */
   keeperOnly?: boolean;
   /** Verified light plans may reuse the keeper's already-loaded api/device client. */
   preferAppClient?: boolean;
 }
+
+export type AdvancedApiVersion = "20170916";
+const ADVANCED_API_VERSIONS: ReadonlySet<string> = new Set(["20170916"]);
 
 export interface AuthenticatedAdvancedSession {
   request<T>(request: AdvancedRequest, parser: AdvancedParser<T>): Promise<T>;
@@ -91,6 +99,9 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
     }
     if (request.allowEmptyResponse !== undefined &&
         (request.allowEmptyResponse !== true || safeRequest.method === "GET")) {
+      throw new AdvancedSessionError("advanced_request_path_invalid", request.endpoint);
+    }
+    if (request.apiVersion !== undefined && !ADVANCED_API_VERSIONS.has(request.apiVersion)) {
       throw new AdvancedSessionError("advanced_request_path_invalid", request.endpoint);
     }
     if (request.preferAppClient !== undefined &&
@@ -196,7 +207,7 @@ function knownNotSent(result: BrowserFetchResult): boolean {
 async function executePageRequest(
   page: BrowserPageLike,
   request: Required<Pick<AdvancedRequest, "endpoint" | "method" | "path" | "timeoutMs">> &
-    Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse">
+    Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse" | "apiVersion">
 ): Promise<BrowserFetchResult> {
   if (!page.evaluate) {
     return { ok: false, status: 0, error: "evaluate_unavailable" };
@@ -215,6 +226,9 @@ async function executePageRequest(
           const headers: Record<string, string> = {};
           if (input.body !== undefined) {
             headers["content-type"] = "application/json";
+          }
+          if (input.apiVersion !== undefined) {
+            headers.accept = `application/vnd.smartthings+json;v=${input.apiVersion}`;
           }
           if (input.method !== "GET") {
             const csrfToken = smartThingsCsrfToken();
@@ -295,7 +309,7 @@ function normalizeRequest(
   request: AdvancedRequest,
   defaultTimeoutMs: number
 ): Required<Pick<AdvancedRequest, "endpoint" | "method" | "path" | "timeoutMs">> &
-  Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse"> {
+  Pick<AdvancedRequest, "body" | "preferAppClient" | "allowEmptyResponse" | "apiVersion"> {
   let url: URL;
   try {
     url = new URL(request.path, SMARTTHINGS_ORIGIN);
@@ -321,7 +335,8 @@ function normalizeRequest(
     timeoutMs,
     ...(request.body === undefined ? {} : { body: request.body }),
     ...(request.preferAppClient === true ? { preferAppClient: true } : {}),
-    ...(request.allowEmptyResponse === true ? { allowEmptyResponse: true } : {})
+    ...(request.allowEmptyResponse === true ? { allowEmptyResponse: true } : {}),
+    ...(request.apiVersion !== undefined ? { apiVersion: request.apiVersion } : {})
   };
 }
 

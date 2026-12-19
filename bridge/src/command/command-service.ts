@@ -32,7 +32,7 @@ import {
 } from "./location-automation-command.js";
 
 export interface SafeCommandRequest {
-  targetType: "device" | "scene" | "location" | "rule" | "hub";
+  targetType: "device" | "scene" | "location" | "rule" | "hub" | "preference";
   targetId: string;
   deviceId?: string;
   component?: string;
@@ -253,6 +253,10 @@ interface SafeCommandServiceOptions {
   /** Browser identity: cached proof must not cross a keeper/session replacement. */
   lightDispatchScope?: () => unknown;
   resync: (request?: CommandResyncRequest) => Promise<CommandResyncEvidence | undefined>;
+  /** Device preference writes through Advanced; absent means unsupported. */
+  devicePreferences?: {
+    set(deviceId: string, name: string, value: string | number | boolean): Promise<"confirmed" | "already_confirmed">;
+  };
   /** Hub Ping/Reboot through Advanced; absent means unsupported. */
   hubActions?: {
     ping(hubDeviceId: string): Promise<void>;
@@ -501,6 +505,7 @@ export class SafeCommandService {
       (snapshot?.locations ?? []).map((location) => [location.id, location.name])
     );
     if (request.targetType === "hub") return await this.#executeHubAction(request);
+    if (request.targetType === "preference") return await this.#executePreference(request);
     if (request.targetType === "rule" ||
         (request.targetType === "location" && request.command === "setMode")) {
       return await this.#executeLocationAutomation(request);
@@ -1160,6 +1165,24 @@ export class SafeCommandService {
     );
   }
 
+  async #executePreference(request: SafeCommandRequest): Promise<SafeCommandResult> {
+    const preferences = this.options.devicePreferences;
+    if (!preferences) throw new SafeCommandError("unsupported_command");
+    if (!this.options.devices.device(request.targetId)) throw new SafeCommandError("device_not_found");
+    const [name, value] = request.arguments as [string, string | number | boolean];
+    let outcome: "confirmed" | "already_confirmed";
+    try {
+      outcome = await preferences.set(request.targetId, name, value);
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      throw new SafeCommandError(typeof code === "string" && isPreferenceErrorCode(code) ? code : "command_execution_failed");
+    }
+    const sequence = this.options.devices.currentSequence();
+    return outcome === "already_confirmed"
+      ? { ...alreadyConfirmed(request.clientRequestId, sequence), transport: "advanced", confirmation: "advanced_read" }
+      : confirmed(request.clientRequestId, sequence, "advanced_read", "advanced");
+  }
+
   async #executeHubAction(request: SafeCommandRequest): Promise<SafeCommandResult> {
     const actions = this.options.hubActions;
     if (!actions) throw new SafeCommandError("unsupported_command");
@@ -1326,7 +1349,17 @@ function validateRequest(input: unknown): SafeCommandRequest {
   const keys = Object.keys(input);
   if ("targetType" in input || "targetId" in input) {
     if (keys.some((key) => !newRequestKeys.includes(key as (typeof newRequestKeys)[number]))) throw new SafeCommandError("unknown_key");
-    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location" && input.targetType !== "rule" && input.targetType !== "hub") throw new SafeCommandError("unsupported_command");
+    if (input.targetType !== "device" && input.targetType !== "scene" && input.targetType !== "location" && input.targetType !== "rule" && input.targetType !== "hub" && input.targetType !== "preference") throw new SafeCommandError("unsupported_command");
+    if (input.targetType === "preference") {
+      if (typeof input.targetId !== "string" || !devicePattern.test(input.targetId) || input.command !== "set") throw new SafeCommandError("unsupported_command");
+      const args = input.arguments;
+      if (!Array.isArray(args) || args.length !== 2 || typeof args[0] !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/u.test(args[0]) ||
+          !["string", "number", "boolean"].includes(typeof args[1]) ||
+          (typeof args[1] === "number" && !Number.isFinite(args[1])) ||
+          (typeof args[1] === "string" && (args[1].length > 1024 || /[\u0000-\u001f\u007f]/u.test(args[1])))) {
+        throw new SafeCommandError("invalid_arguments");
+      }
+    }
     if (input.targetType === "hub") {
       if (typeof input.targetId !== "string" || !devicePattern.test(input.targetId) ||
           (input.command !== "ping" && input.command !== "reboot" && input.command !== "zwaveRepair")) throw new SafeCommandError("unsupported_command");
@@ -3056,6 +3089,15 @@ function dangerousControlText(value: string): boolean {
 
 function safeControlLabel(value: unknown): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= 128 && !/[\u0000-\u001f\u007f]/u.test(value) && !/\b(token|secret|cookie|session|csrf)\b/iu.test(value);
+}
+
+const PREFERENCE_ERROR_CODES = new Set<SafeCommandErrorCode>([
+  "device_not_found", "unsupported_command", "invalid_arguments",
+  "command_execution_failed", "command_confirmation_timeout"
+]);
+
+function isPreferenceErrorCode(code: string): code is SafeCommandErrorCode {
+  return PREFERENCE_ERROR_CODES.has(code as SafeCommandErrorCode);
 }
 
 function alreadyConfirmed(clientRequestId: string, sequence: number): SafeCommandResult {
