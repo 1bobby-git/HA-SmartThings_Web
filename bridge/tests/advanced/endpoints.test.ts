@@ -40,6 +40,10 @@ describe("advancedEndpoints", () => {
       "/advanced/cupcake-api/clientv1/rules"
     );
     expect(advancedEndpoints.scenes()).toBe("/advanced/cupcake-api/clientv3/scenes");
+    expect(advancedEndpoints.findGeolocations("device/a")).toBe(
+      "/advanced/cupcake-api/clientv1/chaser/geolocations?deviceId=device%2Fa"
+    );
+    expect(() => advancedEndpoints.findGeolocations("bad\u0000id")).toThrow("invalid_device_id");
     expect(advancedEndpoints.hub("hub/a")).toBe(
       "/advanced/cupcake-api/api/hubdevices/hub%2Fa"
     );

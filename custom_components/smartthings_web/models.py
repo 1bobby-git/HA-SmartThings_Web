@@ -2231,6 +2231,7 @@ GEOLOCATION_TRACKER_ATTRIBUTES = frozenset({
     "longitude",
     "method",
     "speed",
+    "valid",
 })
 
 

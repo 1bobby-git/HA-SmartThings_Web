@@ -20,7 +20,9 @@ describe("readBridgeConfig", () => {
       statusRecheckEnabled: true,
       inventoryReconciliationIntervalMs: 21_600_000,
       debugProtocolLogging: false,
-      keepSignedInEnabled: true
+      keepSignedInEnabled: true,
+      findGeolocationEnabled: true,
+      findGeolocationIntervalMs: 300_000
     });
   });
 
@@ -69,6 +71,9 @@ describe("readBridgeConfig", () => {
       { STW_STATUS_RECHECK_ENABLED: "yes" },
       { STW_INVENTORY_RECONCILIATION_SECONDS: "60" },
       { STW_KEEP_SIGNED_IN_ENABLED: "yes" },
+      { STW_FIND_GEOLOCATION_ENABLED: "yes" },
+      { STW_FIND_GEOLOCATION_INTERVAL_SECONDS: "60" },
+      { STW_FIND_GEOLOCATION_INTERVAL_SECONDS: "3601" },
       { STW_DEBUG_PROTOCOL_LOGGING: "yes" }
     ]) {
       expect(() => readBridgeConfig(env)).toThrow(/invalid bridge config/i);
@@ -94,7 +99,9 @@ describe("readBridgeConfig", () => {
         command_confirmation_timeout: 45,
         status_recheck_enabled: false,
         inventory_reconciliation_interval: 7200,
-        debug_protocol_logging: true
+        debug_protocol_logging: true,
+        find_geolocation_enabled: false,
+        find_geolocation_interval: 900
       })
     );
     try {
@@ -103,7 +110,9 @@ describe("readBridgeConfig", () => {
         commandConfirmationTimeoutMs: 45_000,
         statusRecheckEnabled: false,
         inventoryReconciliationIntervalMs: 7_200_000,
-        debugProtocolLogging: true
+        debugProtocolLogging: true,
+        findGeolocationEnabled: false,
+        findGeolocationIntervalMs: 900_000
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

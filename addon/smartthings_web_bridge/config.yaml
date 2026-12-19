@@ -1,7 +1,7 @@
 name: SmartThings Web Bridge
 slug: smartthings_web_bridge
 description: Headed Chromium bridge for observing SmartThings Web traffic from Home Assistant.
-version: 1.8.85
+version: 1.8.86
 url: https://github.com/1bobby-git/HA-SmartThings_Web
 startup: services
 boot: auto
@@ -27,6 +27,8 @@ options:
   inventory_reconciliation_interval: 21600
   debug_protocol_logging: false
   keep_signed_in_enabled: true
+  find_geolocation_enabled: true
+  find_geolocation_interval: 300
 schema:
   log_level: list(trace|debug|info|warning|error)
   dom_fallback_enabled: bool
@@ -36,3 +38,5 @@ schema:
   inventory_reconciliation_interval: int(900,604800)
   debug_protocol_logging: bool
   keep_signed_in_enabled: bool
+  find_geolocation_enabled: bool
+  find_geolocation_interval: int(120,3600)

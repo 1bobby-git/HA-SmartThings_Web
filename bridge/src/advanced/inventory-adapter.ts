@@ -3,6 +3,7 @@ import {
   ADVANCED_DEVICES_NEXT_PAGE_QUERY,
   advancedEndpoints
 } from "./endpoints.js";
+import { parseFindGeolocation, type FindGeolocation } from "./find-geolocation.js";
 import { mergeDevicePages, parseDevicePage, parseRows } from "./parsers.js";
 import type {
   AdvancedParser,
@@ -115,6 +116,13 @@ export class AdvancedInventoryAdapter {
   previewLightStatus(deviceId: string): Promise<unknown> {
     return this.session.request({ endpoint: "device_status", method: "GET",
       path: advancedEndpoints.deviceStatus(deviceId), timeoutMs: 350, keeperOnly: true }, identity);
+  }
+
+  /** Last known Find position of one raw device id; undefined when none is valid. */
+  getFindGeolocation(deviceId: string): Promise<FindGeolocation | undefined> {
+    return this.session.request({ endpoint: "find_geolocation", method: "GET",
+      path: advancedEndpoints.findGeolocations(deviceId), timeoutMs: 8_000, keeperOnly: true },
+    (value) => parseFindGeolocation(value, deviceId, this.#now()));
   }
 
   getDeviceHealth(deviceId: string): Promise<unknown> {

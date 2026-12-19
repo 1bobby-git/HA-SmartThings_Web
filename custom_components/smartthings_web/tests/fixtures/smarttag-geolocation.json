@@ -1,19 +1,39 @@
 {
-  "_source": "SmartThings geolocation capability attributes (latitude, longitude, method, accuracy, altitudeAccuracy, heading, speed, lastUpdateTime). SmartTag 2 devices list this capability; SmartThings community reports (May 2025) say it is normally left empty for tags. Values below are synthetic.",
+  "_source": "SmartThings geolocation capability attributes (latitude, longitude, method, accuracy, altitudeAccuracy, heading, speed, lastUpdateTime). SmartTag 2 devices list this capability; SmartThings community reports (May 2025) say it is normally left empty for tags. Values below are synthetic. smarttag_find mirrors what the Bridge writes from the Advanced Find position (1.8.86).",
   "devices": {
     "smarttag_empty": {
       "presentation": "smart_tag_2",
       "components": {
         "main": {
           "geolocation": {
-            "latitude": {"value": null},
-            "longitude": {"value": null},
-            "method": {"value": null},
-            "accuracy": {"value": null, "unit": "m"},
-            "lastUpdateTime": {"value": null}
+            "latitude": {
+              "value": null
+            },
+            "longitude": {
+              "value": null
+            },
+            "method": {
+              "value": null
+            },
+            "accuracy": {
+              "value": null,
+              "unit": "m"
+            },
+            "lastUpdateTime": {
+              "value": null
+            }
           },
-          "tag.tagButton": {"tagButton": {"value": "pushed"}},
-          "battery": {"battery": {"value": 90, "unit": "%"}}
+          "tag.tagButton": {
+            "tagButton": {
+              "value": "pushed"
+            }
+          },
+          "battery": {
+            "battery": {
+              "value": 90,
+              "unit": "%"
+            }
+          }
         }
       }
     },
@@ -22,15 +42,69 @@
       "components": {
         "main": {
           "geolocation": {
-            "latitude": {"value": 37.5665},
-            "longitude": {"value": 126.978},
-            "method": {"value": "gps"},
-            "accuracy": {"value": 12.4, "unit": "m"},
-            "heading": {"value": 90},
-            "speed": {"value": 0},
-            "lastUpdateTime": {"value": "2026-12-19T11:00:00.000Z"}
+            "latitude": {
+              "value": 37.5665
+            },
+            "longitude": {
+              "value": 126.978
+            },
+            "method": {
+              "value": "gps"
+            },
+            "accuracy": {
+              "value": 12.4,
+              "unit": "m"
+            },
+            "heading": {
+              "value": 90
+            },
+            "speed": {
+              "value": 0
+            },
+            "lastUpdateTime": {
+              "value": "2026-12-19T11:00:00.000Z"
+            }
           },
-          "battery": {"battery": {"value": 80, "unit": "%"}}
+          "battery": {
+            "battery": {
+              "value": 80,
+              "unit": "%"
+            }
+          }
+        }
+      }
+    },
+    "smarttag_find": {
+      "presentation": "smart_tag_2",
+      "components": {
+        "main": {
+          "geolocation": {
+            "latitude": {
+              "value": 37.1000001
+            },
+            "longitude": {
+              "value": 127.1000001
+            },
+            "method": {
+              "value": "wifi"
+            },
+            "accuracy": {
+              "value": 22.728,
+              "unit": "m"
+            },
+            "speed": {
+              "value": 0
+            },
+            "heading": {
+              "value": null
+            },
+            "lastUpdateTime": {
+              "value": "2026-10-05T22:50:28.424Z"
+            },
+            "valid": {
+              "value": false
+            }
+          }
         }
       }
     }

@@ -37,6 +37,18 @@ describe("session rejection and non-destructive SSO recovery", () => {
     expect(onAuthenticationFailure).toHaveBeenCalledOnce();
     expect(f.original.evaluate).toHaveBeenCalledOnce(); expect(fallback).not.toHaveBeenCalled();
   });
+  test("a Find position 401 fails that read only and never starts login recovery", async () => {
+    const f = await setup();
+    f.original.evaluate.mockResolvedValue({ ok: false, status: 401, error: "redirect" });
+    const fallback = vi.fn(async () => f.probe);
+    const notice = vi.fn();
+    const session = new AuthenticatedSmartThingsSession({ currentKeeper: () => f.manager.currentKeeper(), openAdvancedPage: fallback, onAuthenticationFailure: notice });
+    await expect(session.request({ endpoint: "find_geolocation", method: "GET", keeperOnly: true, timeoutMs: 8_000,
+      path: "/advanced/cupcake-api/clientv1/chaser/geolocations?deviceId=fixture" }, v => v)).rejects.toThrow("advanced_authentication_failed");
+    expect(notice).not.toHaveBeenCalled();
+    expect(f.manager.authenticationRecoveryPending()).toBe(false);
+    expect(fallback).not.toHaveBeenCalled();
+  });
   test.each([403, 429, 503, 0])("status %i is not treated as expired authentication", async status => {
     const f = await setup(); f.original.evaluate.mockResolvedValue({ ok: false, status, error: "network" });
     const notice = vi.fn();

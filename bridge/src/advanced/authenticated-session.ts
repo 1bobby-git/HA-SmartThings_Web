@@ -96,7 +96,9 @@ export class AuthenticatedSmartThingsSession implements AuthenticatedAdvancedSes
     const measured = async (route: AdvancedRequestTiming["route"], run: () => Promise<BrowserFetchResult | undefined>) => {
       const start = performance.now();
       const result = await run();
-      if (result?.status === 401 && requestKeeper && requestKeeperUrl !== undefined &&
+      // A Find position read must never send the whole bridge into login recovery.
+      if (result?.status === 401 && safeRequest.endpoint !== "find_geolocation" &&
+          requestKeeper && requestKeeperUrl !== undefined &&
           this.options.currentKeeper() === requestKeeper && !requestKeeper.isClosed() && requestKeeper.url() === requestKeeperUrl) {
         try { this.options.onAuthenticationFailure?.(requestKeeper, requestKeeperUrl); }
         catch { /* Recovery notifications cannot change delivery or replay a POST. */ }

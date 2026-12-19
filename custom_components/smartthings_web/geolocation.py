@@ -1,9 +1,9 @@
 """SmartThings ``geolocation`` capability (for example SmartTag and phones).
 
-SmartTag devices carry this capability, but SmartThings fills it only when the
-account publishes a location to the SmartThings cloud; SmartThings Find keeps
-tag positions in its own service. A tracker is therefore offered only once one
-component reports a real latitude/longitude pair.
+SmartThings leaves this capability empty for tags. From 1.8.86 the Bridge
+fills it from the Find position that the Advanced web reads (an unofficial
+endpoint that may change). A tracker is offered only once one component
+reports a real latitude/longitude pair; ``valid`` false marks a stale position.
 """
 
 from __future__ import annotations
@@ -111,4 +111,7 @@ def device_geolocation(device: BridgeDevice | None, component: str) -> Geolocati
         if isinstance(value, float) and not math.isfinite(value):
             continue
         attributes[key] = value
+    valid = states.get("valid")
+    if valid is not None and isinstance(valid.value, bool):
+        attributes["valid"] = valid.value
     return Geolocation(latitude, longitude, accuracy, attributes)

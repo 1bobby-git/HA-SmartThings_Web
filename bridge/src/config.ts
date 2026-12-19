@@ -14,6 +14,8 @@ export interface BridgeConfig {
   inventoryReconciliationIntervalMs?: number;
   debugProtocolLogging?: boolean;
   keepSignedInEnabled?: boolean;
+  findGeolocationEnabled?: boolean;
+  findGeolocationIntervalMs?: number;
 }
 
 export function readBridgeConfig(
@@ -60,6 +62,18 @@ export function readBridgeConfig(
       env.STW_KEEP_SIGNED_IN_ENABLED ?? String(options.keep_signed_in_enabled ?? true),
       "STW_KEEP_SIGNED_IN_ENABLED"
     ),
+    findGeolocationEnabled: parseBoolean(
+      env.STW_FIND_GEOLOCATION_ENABLED ?? String(options.find_geolocation_enabled ?? true),
+      "STW_FIND_GEOLOCATION_ENABLED"
+    ),
+    findGeolocationIntervalMs:
+      parseBoundedSeconds(
+        env.STW_FIND_GEOLOCATION_INTERVAL_SECONDS ??
+          String(options.find_geolocation_interval ?? 300),
+        "STW_FIND_GEOLOCATION_INTERVAL_SECONDS",
+        120,
+        3_600
+      ) * 1_000,
     debugProtocolLogging: parseBoolean(
       env.STW_DEBUG_PROTOCOL_LOGGING ?? String(options.debug_protocol_logging ?? false),
       "STW_DEBUG_PROTOCOL_LOGGING"

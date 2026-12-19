@@ -79,6 +79,7 @@ import {
 } from "./state/device-store.js";
 import { StateReconciliationCoordinator } from "./state/reconciliation-coordinator.js";
 import { StateSyncWatchdog } from "./state/state-sync-watchdog.js";
+import { FindGeolocationPoller } from "./state/find-geolocation-poller.js";
 import { LocationRealtimeAdapter } from "./realtime/location-realtime-adapter.js";
 import {
   ProtocolIntegrityStore,
@@ -121,7 +122,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.85";
+const bridgeVersion = "1.8.86";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -692,23 +693,24 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
   };
   const heartbeatInterval = setInterval(heartbeat, deps.config.heartbeatIntervalMs);
   const sessionMaintenance = new SessionMaintenanceGate();
+  const backgroundReadAllowed = (): boolean => {
+    const current = status.getSnapshot();
+    const manager = currentKeeperManager;
+    const keeper = manager?.currentKeeper();
+    // Read recovery must NOT depend on healthy push: that is what may be broken.
+    return !stopped && Boolean(currentContext && manager && keeper) &&
+      current.dbAvailable && current.chromiumRunning && current.authenticated &&
+      current.state !== "PROTOCOL_CHANGED" && current.state !== "BROWSER_FAILED" &&
+      classifySmartThingsUrl(keeper?.url() ?? "") === "smartthings_location" &&
+      !manager?.authenticationRecoveryPending() && !commandWorkBusy() &&
+      !legacyCommandExecutor.hasForegroundOperation() && !sessionTouchInFlight &&
+      !sessionMaintenance.isRunning() &&
+      physicalActionProbe.snapshot(getProbeEvidence()).state !== "armed";
+  };
   const stateSyncWatchdog = new StateSyncWatchdog({
     observe: () => status.getSnapshot(),
     intervalMs: deps.config.inventoryReconciliationIntervalMs ?? 21_600_000,
-    canRun: () => {
-      const current = status.getSnapshot();
-      const manager = currentKeeperManager;
-      const keeper = manager?.currentKeeper();
-      // Read recovery must NOT depend on healthy push: that is what may be broken.
-      return !stopped && Boolean(currentContext && manager && keeper) &&
-        current.dbAvailable && current.chromiumRunning && current.authenticated &&
-        current.state !== "PROTOCOL_CHANGED" && current.state !== "BROWSER_FAILED" &&
-        classifySmartThingsUrl(keeper?.url() ?? "") === "smartthings_location" &&
-        !manager?.authenticationRecoveryPending() && !commandWorkBusy() &&
-        !legacyCommandExecutor.hasForegroundOperation() && !sessionTouchInFlight &&
-        !sessionMaintenance.isRunning() &&
-        physicalActionProbe.snapshot(getProbeEvidence()).state !== "armed";
-    },
+    canRun: backgroundReadAllowed,
     refresh: () => reconciliation.request("interval"),
     onDiagnostic: (event) => {
       log.info(`state_sync_watchdog:${JSON.stringify(event)}`);
@@ -843,8 +845,26 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     });
   }, DETAIL_DISCOVERY_INTERVAL_MS);
   detailDiscoveryInterval.unref();
+  // Tag positions: one serial read per heartbeat, only for devices with geolocation.
+  const findGeolocation = new FindGeolocationPoller({
+    enabled: deps.config.findGeolocationEnabled ?? true,
+    intervalMs: deps.config.findGeolocationIntervalMs ?? 300_000,
+    candidates: () => devices.geolocationDeviceIds(),
+    read: async (alias) => {
+      const raw = volatileIdentifiers.rawDeviceId(alias);
+      if (!raw) throw new Error("find_identifier_unavailable");
+      return await advancedInventory.getFindGeolocation(raw);
+    },
+    apply: (alias, position) => { devices.observeFindGeolocation(alias, position); },
+    canRun: () => backgroundReadAllowed() && !reconciliation.snapshot().inFlight,
+    onDiagnostic: (event) => {
+      log.info(`find_geolocation:${event.outcome}:${event.code ?? ""}:${event.status ?? ""}`);
+    }
+  });
+
   const reconciliationInterval = setInterval(() => {
     void stateSyncWatchdog.tick();
+    void findGeolocation.tick();
   }, deps.config.heartbeatIntervalMs);
   reconciliationInterval.unref();
   heartbeat();

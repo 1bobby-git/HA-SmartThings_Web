@@ -48,6 +48,9 @@ export const advancedEndpoints = {
   deviceHistory: (): string => `${ADVANCED_API}/history/devices`,
   rules: (): string => `${ADVANCED_API}/rules`,
   clientRules: (): string => `${ADVANCED_CLIENT_V1}/rules`,
+  // Find (tag) positions served by the Advanced proxy; one device per request.
+  findGeolocations: (deviceId: string): string =>
+    `${ADVANCED_CLIENT_V1}/chaser/geolocations?deviceId=${pathToken(deviceId, "invalid_device_id")}`,
   scenes: (): string => `${ADVANCED_CLIENT_V3}/scenes`,
   hub: (hubId: string): string =>
     `${ADVANCED_API}/hubdevices/${pathToken(hubId, "invalid_hub_id")}`,

@@ -160,3 +160,16 @@ test("light preview is one bounded keeper-only GET; ordinary status reads are un
   await adapter.getDeviceStatus("fixture-light");
   expect(session.requests[1]).toEqual({ endpoint: "device_status", method: "GET", path });
 });
+
+test("Find position is one bounded keeper-only GET parsed to the position fields", async () => {
+  const path = "/advanced/cupcake-api/clientv1/chaser/geolocations?deviceId=fixture-tag";
+  const payload = { items: [{ deviceId: "fixture-tag", resultCode: "200", saGuid: "synthetic", geolocations: [
+    { latitude: "37.5", longitude: "127.25", accuracy: "10", lastUpdateTime: 1_790_000_000_000, connectedUser: { id: "synthetic" } }
+  ] }] };
+  const session = new FakeSession(new Map([[path, payload]]));
+  const adapter = new AdvancedInventoryAdapter(session, { now: () => 1_800_000_000_000 });
+  expect(await adapter.getFindGeolocation("fixture-tag")).toEqual({
+    latitude: 37.5, longitude: 127.25, accuracy: 10, lastUpdateTime: new Date(1_790_000_000_000).toISOString()
+  });
+  expect(session.requests[0]).toEqual({ endpoint: "find_geolocation", method: "GET", path, timeoutMs: 8_000, keeperOnly: true });
+});

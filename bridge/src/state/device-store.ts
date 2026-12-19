@@ -14,6 +14,7 @@ import {
   type AdvancedCommandOmission
 } from "../advanced/command-catalog-types.js";
 import { parseHvacRemoteArgumentSchema } from "../advanced/hvac-remote-argument.js";
+import type { FindGeolocation } from "../advanced/find-geolocation.js";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -561,6 +562,96 @@ export class DeviceStore {
     return this.#devices
       .get(deviceId)
       ?.capabilityVersions.get(`${component}\u0000${capability}`);
+  }
+
+  /** Devices that publish the geolocation capability (tags, phones), sorted. */
+  geolocationDeviceIds(): string[] {
+    const ids: string[] = [];
+    for (const device of this.#devices.values()) {
+      if (this.#geolocationTarget(device)) ids.push(device.id);
+    }
+    return ids.sort();
+  }
+
+  /**
+   * Store one Find position on the device's own geolocation states. Find
+   * positions can be older than the snapshot's null states, so they bypass the
+   * snapshot ordering rule and compare only with the stored position.
+   */
+  observeFindGeolocation(deviceId: string, position: FindGeolocation): boolean {
+    const device = this.#devices.get(deviceId);
+    if (!device) return false;
+    const target = this.#geolocationTarget(device);
+    if (!target) return false;
+    const latitudeKey = `${target.component}\u0000${target.capability}\u0000latitude`;
+    const currentLatitude = device.states.get(latitudeKey);
+    if (
+      currentLatitude?.value !== null && currentLatitude?.value !== undefined &&
+      isStrictlyOlderOrUndated(position.lastUpdateTime, currentLatitude.updatedAt)
+    ) {
+      return false;
+    }
+    const values: Array<[string, BridgeJsonValue, string | null]> = [
+      ["latitude", position.latitude, null],
+      ["longitude", position.longitude, null],
+      ["accuracy", position.accuracy ?? null, "m"],
+      ["method", position.method ?? null, null],
+      ["lastUpdateTime", position.lastUpdateTime, null],
+      ["speed", position.speed ?? null, null],
+      ["heading", position.heading ?? null, null],
+      ["valid", position.valid ?? null, null]
+    ];
+    let changed = false;
+    for (const [attribute, value, unit] of values) {
+      const state: BridgeDeviceState = {
+        component: target.component,
+        capability: target.capability,
+        attribute,
+        value,
+        unit,
+        updatedAt: position.lastUpdateTime,
+        ...(target.componentRole ? { componentRole: target.componentRole } : {}),
+        capabilityRole: GEOLOCATION_ROLE,
+        source: "ADVANCED_SNAPSHOT"
+      };
+      const key = stateKey(state);
+      const current = device.states.get(key);
+      if (current && JSON.stringify(current) === JSON.stringify(state)) continue;
+      device.states.set(key, cloneState(state));
+      changed = true;
+    }
+    if (!changed) return false;
+    this.#commandReadRevisions.set(device, (this.#commandReadRevisions.get(device) ?? 0) + 1);
+    const sequence = this.#nextSequence();
+    this.#publish({ schemaVersion: 1, sequence, type: "inventory" });
+    this.#schedulePersist();
+    return true;
+  }
+
+  #geolocationTarget(
+    device: MutableDevice
+  ): { component: string; capability: string; componentRole?: string } | undefined {
+    const pairs = new Map<string, { component: string; capability: string; componentRole?: string }>();
+    for (const state of device.states.values()) {
+      if (state.capabilityRole !== GEOLOCATION_ROLE) continue;
+      pairs.set(`${state.component}\u0000${state.capability}`, {
+        component: state.component,
+        capability: state.capability,
+        ...(state.componentRole ? { componentRole: state.componentRole } : {})
+      });
+    }
+    if (pairs.size === 0) {
+      for (const key of device.capabilityVersions.keys()) {
+        const [component, capability] = key.split("\u0000");
+        if (!component || !capability || this.#identifierRole(capability) !== GEOLOCATION_ROLE) continue;
+        const componentRole = device.componentRoles.get(component);
+        pairs.set(key, { component, capability, ...(componentRole ? { componentRole } : {}) });
+      }
+    }
+    const candidates = [...pairs.values()].sort((left, right) =>
+      `${left.component}\u0000${left.capability}`.localeCompare(`${right.component}\u0000${right.capability}`)
+    );
+    return candidates.find((candidate) => candidate.componentRole === "main") ?? candidates[0];
   }
 
   capabilityBindings(deviceId: string): BridgeCapabilityBinding[] {
@@ -1442,6 +1533,15 @@ export class DeviceStore {
       return false;
     }
     if (current && !momentaryEvent && JSON.stringify(current) === JSON.stringify(state)) {
+      return false;
+    }
+    // SmartThings snapshots leave geolocation null; never let them erase a Find position.
+    if (
+      current &&
+      state.value === null &&
+      current.value !== null &&
+      (current.capabilityRole ?? state.capabilityRole) === GEOLOCATION_ROLE
+    ) {
       return false;
     }
     device.states.set(key, cloneState(state));
@@ -3475,6 +3575,8 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function firstRecord(...values: unknown[]): Record<string, unknown> | undefined {
   return values.map(asRecord).find((value) => value !== undefined);
 }
+
+const GEOLOCATION_ROLE = "geolocation";
 
 function stateKey(state: BridgeDeviceState): string {
   return `${state.component}\u0000${state.capability}\u0000${state.attribute}`;

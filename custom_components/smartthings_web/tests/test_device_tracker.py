@@ -174,6 +174,21 @@ class SmartThingsWebTrackerTests(unittest.IsolatedAsyncioTestCase):
         added, _ = await self._setup(_tag("smarttag_located", roles={}))
         self.assertEqual(added, [])
 
+    async def test_find_position_from_the_bridge_marks_stale_positions(self) -> None:
+        added, _ = await self._setup(_tag("smarttag_find"))
+        self.assertEqual(len(added), 1)
+        tracker = added[0]
+        self.assertEqual((tracker.latitude, tracker.longitude), (37.1000001, 127.1000001))
+        self.assertEqual(tracker.location_accuracy, 23)
+        self.assertEqual(tracker.extra_state_attributes, {
+            "method": "wifi",
+            "last_update_time": "2026-10-05T22:50:28.424Z",
+            "speed": 0,
+            "valid": False,
+        })
+        device = _tag("smarttag_find")
+        self.assertTrue(sensor_state_owned_by_primary_domain(device, _state(device, "valid")))
+
     def test_coordinates_are_not_raw_sensors(self) -> None:
         device = _tag("smarttag_located")
         for attribute in ("latitude", "longitude", "accuracy", "lastUpdateTime", "method"):

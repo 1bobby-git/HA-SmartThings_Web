@@ -1,3 +1,11 @@
+## 1.8.86
+
+- Bridge: SmartTag 위치를 SmartThings Advanced 웹이 쓰는 Find 위치 주소(`clientv1/chaser/geolocations`)에서 읽습니다. 따로 로그인하거나 SmartThings Find 통합을 설치할 필요 없이 Bridge의 기존 SmartThings 세션을 씁니다. 1.8.85 기록의 "태그 위치를 받아올 경로가 없다"는 판단은 틀렸고, 이 버전에서 바로잡습니다.
+- Bridge: `geolocation` 기능이 있는 기기만, 10초에 기기 하나씩, 기기마다 기본 5분 간격으로 마지막 위치를 읽습니다(최대 50개). 위치를 새로 요청하지 않으므로 태그나 휴대폰을 깨우지 않습니다. 새 옵션 `find_geolocation_enabled`(기본 켜짐)와 `find_geolocation_interval`(120~3600초, 기본 300초)로 끄거나 간격을 바꿀 수 있습니다.
+- Bridge: 이 주소는 공개 API가 아닌 비공식 경로라 언제든 바뀔 수 있습니다. 실패해도 다른 동기화나 로그인 상태에는 영향이 없고, 계속 실패하면 몇 시간 쉬었다가 다시 시도합니다. 좌표, 계정·휴대폰 식별자, 와이파이 정보는 로그에 남기지 않고 저장하지도 않습니다.
+- 통합: SmartTag 위치가 위치 추적(device_tracker) 엔티티로 보입니다. 오래된 위치는 `valid: false`와 `last_update_time`으로 구분할 수 있습니다.
+- 위치 추적은 Bridge 앱과 HACS 통합 둘 다 1.8.86으로 올려야 동작합니다. 프로토콜 계약은 7 그대로입니다.
+
 ## 1.8.85
 
 - 통합: Galaxy Home Mini, Chromecast 같은 SmartThings 스피커에서 `tts.speak`와 `media_player.play_media`로 안내 음성·소리를 재생할 수 있습니다. SmartThings 앱이 알림 재생에 쓰는 `audioNotification` 기능의 `playTrackAndRestore`(없으면 `playTrack`)로 보내고, 재생이 끝나면 스피커가 원래 상태로 돌아갑니다. http(s) 주소만 보냅니다.

@@ -109,6 +109,15 @@ light_command_batch_enabled: true
 
 같은 전구/컴포넌트의 검증된 전원·밝기·색상 명령을 한 POST로 보내며 실제 상태 확인은 생략하지 않습니다. 기기의 원자적/순차 실행을 보장하지 않으며 부분 실패를 자동 재전송하지 않습니다. 해당 전구에서 실패하거나 일부 값이 적용되지 않으면 `false`로 되돌리고 앱을 재시작하세요. 단독 켜기/끄기의 서버 왕복 시간은 없어지지 않습니다.
 
+## SmartTag 위치 (1.8.86)
+
+`find_geolocation_enabled: true` (기본값)이면 브릿지가 SmartTag처럼 `geolocation` 기능이 있는 기기의 마지막 위치를 SmartThings Advanced 웹이 쓰는 Find 위치 주소(`clientv1/chaser/geolocations`)에서 읽습니다. 따로 로그인하지 않고 브릿지의 기존 SmartThings 세션을 씁니다. 위치는 Home Assistant의 위치 추적(device_tracker) 엔티티로 보입니다.
+
+- `find_geolocation_interval` (120~3600초, 기본 300초): 기기 하나의 위치를 다시 읽는 간격입니다. 브릿지는 10초마다 기기 하나씩만 읽고, 최대 50개 기기까지 읽습니다.
+- 이 주소는 공개 API가 아닌 비공식 경로라 삼성이 바꾸면 언제든 동작하지 않을 수 있습니다. 실패해도 다른 동기화에는 영향이 없고, 계속 실패하면 몇 시간 동안 쉬었다가 다시 시도합니다.
+- 위치를 새로 요청하지 않고 마지막으로 알려진 위치만 읽습니다. 오래된 위치는 `valid: false`와 `last_update_time`으로 구분할 수 있습니다.
+- 좌표는 로그에 남기지 않습니다. 끄려면 `false`로 저장하고 앱을 재시작하세요.
+
 ## SmartThings 로그인 유지 자동 적용 (1.8.49)
 
 `keep_signed_in_enabled: true` (기본값)는 브릿지의 **전용 Chromium**에서만 SmartThings 웹 설정의 `로그인 유지`를 켭니다. 휴대폰 브라우저의 설정을 가져오거나 삼성 계정의 보안 정책을 변경하는 기능이 아닙니다. 공유 PC의 로그인 설정에는 적용하지 않습니다.
