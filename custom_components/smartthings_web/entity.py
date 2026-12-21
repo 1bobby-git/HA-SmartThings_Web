@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -50,21 +52,34 @@ _DEVICE_TYPE_ICONS = {
 }
 
 
+def device_registry_fields(
+    device: BridgeDevice,
+    *,
+    display_name: str | None = None,
+) -> dict[str, Any]:
+    """Return official-style registry metadata available from the web snapshot.
+
+    Home Assistant 2026.11 turned ``DeviceInfo`` from a dict into a dataclass and
+    reports dict-style use, so code that needs the single values reads them here.
+    """
+    return {
+        "identifiers": {(DOMAIN, device.device_id)},
+        "name": display_name if display_name is not None else device.name,
+        "manufacturer": device_manufacturer(device),
+        "model": device_model(device),
+        "hw_version": device_hardware_version(device),
+        "sw_version": device_software_version(device),
+        "configuration_url": "https://account.smartthings.com",
+    }
+
+
 def device_info_for(
     device: BridgeDevice,
     *,
     display_name: str | None = None,
 ) -> DeviceInfo:
-    """Return official-style registry metadata available from the web snapshot."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, device.device_id)},
-        name=display_name if display_name is not None else device.name,
-        manufacturer=device_manufacturer(device),
-        model=device_model(device),
-        hw_version=device_hardware_version(device),
-        sw_version=device_software_version(device),
-        configuration_url="https://account.smartthings.com",
-    )
+    """Return the same metadata in the shape entities hand to Home Assistant."""
+    return DeviceInfo(**device_registry_fields(device, display_name=display_name))
 
 
 def _entity_picture_for(device: BridgeDevice) -> str | None:
@@ -155,13 +170,25 @@ def suggested_primary_control_object_id(
     return canonical_primary_control_object_id(runtime.inventory, device)
 
 
-def _set_initial_entity_id(entity: Entity, object_id: str | None) -> None:
-    """Use HA's supported integration suggestion path for a canonical ID."""
+def set_initial_entity_id(
+    entity: Entity,
+    object_id: str | None,
+    runtime: SmartThingsWebRuntime,
+    device: BridgeDevice,
+) -> None:
+    """Use HA's supported integration suggestion path for a canonical ID.
+
+    The suggestion is remembered, so the registry migration can tell an ID that
+    this integration generated from one that the user chose.
+    """
     if object_id is None:
         return
     domain = type(entity).__module__.rsplit(".", 1)[-1]
     if domain in _ENTITY_PLATFORM_DOMAINS:
         entity.entity_id = f"{domain}.{object_id}"
+        remember = getattr(runtime, "remember_suggested_object_id", None)
+        if remember is not None:
+            remember(domain, entity._attr_unique_id, object_id, device)
 
 
 def migrate_entity_original_name(
@@ -215,7 +242,7 @@ class SmartThingsWebEntity(Entity):
                 )
             )
         )
-        _set_initial_entity_id(self, self._attr_suggested_object_id)
+        set_initial_entity_id(self, self._attr_suggested_object_id, runtime, device)
         self._attr_device_info = device_info_for(
             device,
             display_name=room_free_display_name(runtime, device),
@@ -292,7 +319,7 @@ class SmartThingsWebDeviceEntity(Entity):
             if primary_control
             else suggested_entity_object_id(runtime, device, object_name)
         )
-        _set_initial_entity_id(self, self._attr_suggested_object_id)
+        set_initial_entity_id(self, self._attr_suggested_object_id, runtime, device)
         self._attr_device_info = device_info_for(
             device,
             display_name=room_free_display_name(runtime, device),

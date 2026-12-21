@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from types import ModuleType
 import unittest
+from unittest.mock import patch
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -528,6 +529,48 @@ class SmartThingsWebEntityPushTests(unittest.IsolatedAsyncioTestCase):
             entity.entity_id,
             "binary_sensor.hwajangsil_doeosenseo_contact",
         )
+
+    def test_the_suggested_id_is_remembered_with_the_names_behind_it(self) -> None:
+        """The registry migration tells generated IDs from chosen ones by this."""
+        state = BridgeState("main", "contactSensor", "contact", "closed", None,
+                            "2026-08-28T06:00:00.000Z")
+        device = BridgeDevice("dev_door", "loc_001", "room_bathroom", "Doeosenseo",
+                              "contact_sensor", True, states={state.key: state})
+        runtime = SmartThingsWebRuntime(
+            object(), "loc_001",
+            BridgeInventory(1, True, "1.8.94", "7:test", {},
+                            {"room_bathroom": ("loc_001", "Hwajangsil")},
+                            {device.device_id: device}),
+        )
+
+        class DoorBinarySensor(SmartThingsWebEntity):
+            """Stand in for a real binary_sensor platform entity."""
+
+        DoorBinarySensor.__module__ = "smartthings_web.binary_sensor"
+        entity = DoorBinarySensor(runtime, device, state, None)
+
+        ((key, remembered),) = runtime.suggested_object_ids.items()
+        self.assertEqual(key, f"binary_sensor|{entity._attr_unique_id}")
+        self.assertEqual(f"binary_sensor.{remembered.object_id}", entity.entity_id)
+        self.assertEqual(remembered.naming_inputs, ("Doeosenseo", "Hwajangsil"))
+
+    def test_device_fields_are_plain_values_without_reading_device_info(self) -> None:
+        """Home Assistant 2026.11 and later report dict-style use of DeviceInfo."""
+        device = BridgeDevice("dev_door", "loc_001", None, "Doeosenseo", None, True)
+        fields = entity_under_test.device_registry_fields(device, display_name="Door")
+        self.assertIs(type(fields), dict)
+        self.assertEqual(fields["identifiers"], {("smartthings_web", "dev_door")})
+        self.assertEqual(fields["name"], "Door")
+
+        class StrictDeviceInfo:
+            """The dataclass shape: keyword arguments only, no mapping access."""
+
+            def __init__(self, **values: object) -> None:
+                self.values = values
+
+        with patch.object(entity_under_test, "DeviceInfo", StrictDeviceInfo):
+            info = entity_under_test.device_info_for(device, display_name="Door")
+        self.assertEqual(info.values, fields)
 
     def test_already_canonical_object_id_is_idempotent(self) -> None:
         state = BridgeState(

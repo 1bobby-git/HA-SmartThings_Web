@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from enum import Enum, IntFlag
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -119,7 +120,28 @@ from smartthings_web.models import (  # noqa: E402
     air_conditioner_binding,
     is_climate_device,
     sensor_state_owned_by_primary_domain,
+    thermostat_binding,
 )
+
+
+def _climate_for_native_core() -> type:
+    """Load the platform again the way a core with ``native_*`` members sees it."""
+    climate_module.ClimateEntity = type(  # type: ignore[attr-defined]
+        "NativeClimateEntity", (ClimateEntity,), {"native_temperature_unit": None}
+    )
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "smartthings_web.climate_native_core", PACKAGE_ROOT / "climate.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        climate_module.ClimateEntity = ClimateEntity  # type: ignore[attr-defined]
+    return module.SmartThingsWebClimate
+
+
+# Loaded once here: other test modules replace the Home Assistant stubs later.
+NativeApiClimate = _climate_for_native_core()
 
 AC_FIXTURE = json.loads(
     (Path(__file__).parent / "fixtures" / "air-conditioner-status.json").read_text(
@@ -694,6 +716,294 @@ class SmartThingsWebAirConditionerTests(unittest.TestCase):
 
         with self.assertRaises(exceptions_module.HomeAssistantError):
             asyncio.run(entity.async_set_hvac_mode(HVACMode.DRY))
+
+    def test_air_conditioners_never_bind_as_thermostats(self) -> None:
+        for name in AC_FIXTURE["devices"]:
+            with self.subTest(name):
+                self.assertIsNone(thermostat_binding(ac_device(name)))
+
+
+THERMOSTAT_ENUM = ("auto", "eco", "rush hour", "cool", "emergency heat", "heat", "off")
+WEB_MODES = ("auto", "cool", "emergency heat", "heat", "off")
+
+
+def thermostat_device(
+    *,
+    mode: object = "heat",
+    supported: object = ("off", "heat"),
+    enum: tuple[str, ...] | None = THERMOSTAT_ENUM,
+    web_modes: tuple[str, ...] | None = WEB_MODES,
+    skip_commands: frozenset[str] = frozenset(),
+    duplicate_commands: frozenset[str] = frozenset(),
+    omitted_commands: frozenset[str] = frozenset(),
+    confirmation: str = "state",
+    setpoints: dict[str, object] | None = None,
+    setpoint_type: str = "number",
+    role: str | None = "main",
+    component: str = "main",
+) -> BridgeDevice:
+    """Build a heating thermostat (Uriel URC02 style) as the Bridge publishes it."""
+    component_alias = _alias(f"component_{component}")
+    mode_alias = _alias("thermostatMode")
+    states: dict[tuple[str, str, str], BridgeState] = {}
+    commands: list[BridgeCommandDescriptor] = []
+    controls: dict[str, BridgeControl] = {}
+    omissions: list[BridgeCommandOmission] = []
+
+    def add_state(capability: str, attribute: str, value: object, unit: str | None = None) -> None:
+        state = BridgeState(component_alias, _alias(capability), attribute, value, unit,
+                            AC_UPDATED_AT, component_role=role)
+        states[state.key] = state
+
+    def add_command(capability: str, command: str, name: str, schema: dict[str, object]) -> None:
+        if command in omitted_commands:
+            omissions.append(BridgeCommandOmission(
+                component_alias, _alias(capability), command, "schema_invalid"))
+        if command in skip_commands:
+            return
+        descriptor = BridgeCommandDescriptor(
+            component_alias, _alias(capability), 1, command,
+            (BridgeCommandArgument(name, True, False, schema),),
+            "advanced", confirmation, command, "capability", component_role=role,
+        )
+        commands.extend([descriptor] * (2 if command in duplicate_commands else 1))
+
+    add_state("thermostatMode", "thermostatMode", mode)
+    if supported is not None:
+        add_state("thermostatMode", "supportedThermostatModes",
+                  list(supported) if isinstance(supported, tuple) else supported)
+    add_state("temperatureMeasurement", "temperature", 21.5, "C")
+    mode_schema: dict[str, object] = {"type": "string"}
+    if enum is not None:
+        mode_schema["enum"] = list(enum)
+    add_command("thermostatMode", "setThermostatMode", "mode", mode_schema)
+    for attribute, value in (setpoints or {"heatingSetpoint": 23}).items():
+        capability = f"thermostat{attribute[0].upper()}{attribute[1:]}"
+        add_state(capability, attribute, value, "C")
+        add_command(capability, f"set{attribute[0].upper()}{attribute[1:]}", "setpoint",
+                    {"type": setpoint_type, "minimum": -460, "maximum": 10000})
+    if web_modes is not None:
+        controls["mode"] = BridgeControl(
+            "mode", "enumerated", "Mode", component=component_alias, capability=mode_alias,
+            attribute="thermostatMode", commands=("setOption",), options=web_modes,
+        )
+    return BridgeDevice(
+        "dev_thermostat", "loc_001", None, "안방 온도조절기", "thermostat", True,
+        states=states, controls=controls, commands=tuple(commands),
+        command_omissions=tuple(omissions),
+    )
+
+
+class SmartThingsWebThermostatTests(unittest.TestCase):
+    """thermostatMode units use the confirmed catalog command and their own modes (#126)."""
+
+    def test_heating_thermostat_offers_only_its_supported_modes_and_power(self) -> None:
+        entity, _client = ac_entity(thermostat_device())
+
+        self.assertTrue(entity.available)
+        self.assertEqual(entity.hvac_modes, [HVACMode.OFF, HVACMode.HEAT])
+        self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
+        self.assertEqual(entity.current_temperature, 21.5)
+        self.assertEqual(entity.target_temperature, 23.0)
+        self.assertEqual(
+            entity.supported_features,
+            ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON,
+        )
+
+    def test_off_is_sent_through_advanced_and_confirmed(self) -> None:
+        for method in ("async_turn_off", "async_set_hvac_mode"):
+            with self.subTest(method):
+                entity, client = ac_entity(thermostat_device())
+                arguments = (HVACMode.OFF,) if method == "async_set_hvac_mode" else ()
+
+                asyncio.run(getattr(entity, method)(*arguments))
+
+                self.assertEqual(client.calls, [{
+                    "target_type": "device",
+                    "target_id": "dev_thermostat",
+                    "component": _alias("component_main"),
+                    "capability": _alias("thermostatMode"),
+                    "attribute": "thermostatMode",
+                    "command": "setThermostatMode",
+                    "arguments": ["off"],
+                    "require_advanced": True,
+                    "confirm": True,
+                }])
+                self.assertEqual(entity.hvac_mode, HVACMode.OFF)
+
+    def test_turn_on_uses_the_only_active_mode(self) -> None:
+        entity, client = ac_entity(thermostat_device(mode="off"))
+
+        asyncio.run(entity.async_turn_on())
+
+        self.assertEqual([call["arguments"] for call in client.calls], [["heat"]])
+
+    def test_turn_on_never_guesses_between_several_modes(self) -> None:
+        entity, client = ac_entity(thermostat_device(supported=("off", "heat", "cool", "auto")))
+
+        self.assertTrue(entity.supported_features & ClimateEntityFeature.TURN_OFF)
+        self.assertFalse(entity.supported_features & ClimateEntityFeature.TURN_ON)
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(entity.async_turn_on())
+        self.assertEqual(client.calls, [])
+
+    def test_mode_the_thermostat_lacks_is_refused_before_dispatch(self) -> None:
+        entity, client = ac_entity(thermostat_device())
+
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(entity.async_set_hvac_mode(HVACMode.COOL))
+        self.assertEqual(client.calls, [])
+
+    def test_setpoint_uses_its_own_confirmed_command(self) -> None:
+        for mode in ("heat", "off"):
+            with self.subTest(mode):
+                entity, client = ac_entity(thermostat_device(mode=mode))
+
+                asyncio.run(entity.async_set_temperature(temperature=23.5))
+                asyncio.run(entity.async_set_temperature(temperature=24.0))
+
+                self.assertEqual([call["command"] for call in client.calls],
+                                 ["setHeatingSetpoint"] * 2)
+                self.assertEqual([call["arguments"] for call in client.calls], [[23.5], [24]])
+                self.assertIsInstance(client.calls[1]["arguments"][0], int)
+                self.assertTrue(all(call["require_advanced"] and call["confirm"]
+                                    for call in client.calls))
+
+    def test_integer_setpoint_rejects_a_fraction(self) -> None:
+        entity, client = ac_entity(thermostat_device(setpoint_type="integer"))
+
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(entity.async_set_temperature(temperature=23.5))
+        self.assertEqual(client.calls, [])
+
+    def test_two_setpoints_follow_the_mode_without_guessing(self) -> None:
+        setpoints = {"heatingSetpoint": 20, "coolingSetpoint": 27}
+        modes = ("off", "heat", "cool", "auto")
+        for mode, command, target in (
+            ("heat", "setHeatingSetpoint", 20.0), ("cool", "setCoolingSetpoint", 27.0),
+        ):
+            with self.subTest(mode):
+                entity, client = ac_entity(
+                    thermostat_device(mode=mode, supported=modes, setpoints=setpoints))
+                self.assertEqual(entity.target_temperature, target)
+                asyncio.run(entity.async_set_temperature(temperature=22))
+                self.assertEqual([call["command"] for call in client.calls], [command])
+        entity, client = ac_entity(
+            thermostat_device(mode="auto", supported=modes, setpoints=setpoints))
+        self.assertFalse(entity.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE)
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(entity.async_set_temperature(temperature=22))
+        self.assertEqual(client.calls, [])
+
+    def test_an_always_empty_cooling_setpoint_does_not_hide_the_heating_one(self) -> None:
+        entity, client = ac_entity(thermostat_device(
+            mode="off", setpoints={"heatingSetpoint": 20, "coolingSetpoint": None}))
+
+        self.assertTrue(entity.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE)
+        asyncio.run(entity.async_set_temperature(temperature=22))
+        self.assertEqual([call["command"] for call in client.calls], ["setHeatingSetpoint"])
+
+    def test_without_a_usable_command_the_web_control_sends_supported_options(self) -> None:
+        cases = {
+            "missing": thermostat_device(skip_commands=frozenset({"setThermostatMode"})),
+            "duplicated": thermostat_device(duplicate_commands=frozenset({"setThermostatMode"})),
+            "omitted": thermostat_device(omitted_commands=frozenset({"setThermostatMode"})),
+            "receipt only": thermostat_device(confirmation="accepted_receipt"),
+        }
+        for label, device in cases.items():
+            with self.subTest(label):
+                entity, client = ac_entity(device)
+                self.assertEqual(entity.hvac_modes, [HVACMode.OFF, HVACMode.HEAT])
+                self.assertTrue(entity.supported_features & ClimateEntityFeature.TURN_OFF)
+
+                asyncio.run(entity.async_turn_off())
+
+                self.assertEqual(len(client.calls), 1)
+                self.assertEqual(client.calls[0]["command"], "setOption")
+                self.assertEqual(client.calls[0]["control_id"], "mode")
+                self.assertEqual(client.calls[0]["arguments"], ["off"])
+                self.assertNotIn("require_advanced", client.calls[0])
+
+    def test_without_supported_modes_the_control_options_use_the_command(self) -> None:
+        for supported in (None, (), "heat"):
+            with self.subTest(supported=supported):
+                entity, client = ac_entity(thermostat_device(supported=supported))
+                self.assertEqual(entity.hvac_modes,
+                                 [HVACMode.AUTO, HVACMode.COOL, HVACMode.HEAT, HVACMode.OFF])
+                asyncio.run(entity.async_set_hvac_mode(HVACMode.OFF))
+                self.assertEqual(client.calls[0]["command"], "setThermostatMode")
+
+    def test_without_supported_modes_and_command_nothing_changes(self) -> None:
+        entity, client = ac_entity(thermostat_device(
+            supported=None, skip_commands=frozenset({"setThermostatMode"}),
+            web_modes=("off", "eco")))
+
+        self.assertEqual(entity.hvac_modes, [HVACMode.OFF, HVACMode.AUTO])
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.AUTO))
+        self.assertEqual(client.calls[0]["command"], "setOption")
+        self.assertEqual(client.calls[0]["arguments"], ["eco"])
+
+    def test_values_are_sent_verbatim_and_the_plain_one_wins(self) -> None:
+        entity, client = ac_entity(thermostat_device(
+            mode="emergency heat", supported=("off", "emergency heat", "eco", "auto")))
+
+        self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
+        self.assertEqual(entity.hvac_modes, [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO])
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.HEAT))
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.AUTO))
+        self.assertEqual([call["arguments"] for call in client.calls],
+                         [["emergency heat"], ["auto"]])
+
+    def test_supported_value_outside_the_command_schema_is_not_offered(self) -> None:
+        entity, _client = ac_entity(thermostat_device(
+            supported=("off", "heat", "dry"), enum=("off", "heat")))
+
+        self.assertEqual(entity.hvac_modes, [HVACMode.OFF, HVACMode.HEAT])
+
+    def test_main_component_is_bound_and_zones_are_never_mixed(self) -> None:
+        device = thermostat_device(setpoints={"heatingSetpoint": 23})
+        zone = thermostat_device(mode="off", role=None, component="zone2",
+                                 setpoints={"heatingSetpoint": 18, "coolingSetpoint": 30})
+        device.states = {**zone.states, **device.states}
+        device.commands = (*zone.commands, *device.commands)
+        entity, client = ac_entity(device)
+
+        self.assertEqual(entity.hvac_mode, HVACMode.HEAT)
+        self.assertEqual(entity.target_temperature, 23.0)
+        asyncio.run(entity.async_turn_off())
+        asyncio.run(entity.async_set_temperature(temperature=22))
+        self.assertEqual({call["component"] for call in client.calls}, {_alias("component_main")})
+        self.assertEqual([call["command"] for call in client.calls],
+                         ["setThermostatMode", "setHeatingSetpoint"])
+
+    def test_bridge_errors_become_home_assistant_errors(self) -> None:
+        entity, client = ac_entity(thermostat_device())
+        client.error = BridgeClientError("command_execution_failed")
+
+        with self.assertRaises(exceptions_module.HomeAssistantError):
+            asyncio.run(entity.async_turn_off())
+
+
+class SmartThingsWebClimateTemperatureApiTests(unittest.TestCase):
+    """Exactly one set of temperature members exists, whichever the core reads (#128)."""
+
+    OLD = {"temperature_unit", "current_temperature", "target_temperature"}
+    NATIVE = {f"native_{name}" for name in OLD}
+
+    def _members(self, entity_type: type) -> set[str]:
+        return {name for name in vars(entity_type)
+                if name.removeprefix("_attr_") in self.OLD | self.NATIVE}
+
+    def test_new_core_gets_only_native_members(self) -> None:
+        self.assertEqual(self._members(NativeApiClimate), self.NATIVE)
+        entity = NativeApiClimate(type("Runtime", (), {"client": None})(), thermostat_device())
+        self.assertEqual(entity.native_temperature_unit, UnitOfTemperature.CELSIUS)
+        self.assertEqual(entity.native_current_temperature, 21.5)
+        self.assertEqual(entity.native_target_temperature, 23.0)
+
+    def test_older_core_gets_only_the_previous_members(self) -> None:
+        self.assertEqual(self._members(SmartThingsWebClimate), self.OLD)
 
 
 if __name__ == "__main__":

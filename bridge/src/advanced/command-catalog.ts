@@ -15,7 +15,7 @@ import type {
   AdvancedCapabilityDefinition,
   AdvancedCapabilitySchema
 } from "./types.js";
-import { safeAdvancedCommandReason } from "./safe-command-policy.js";
+import { isDoorCodeCapability, safeAdvancedCommandReason } from "./safe-command-policy.js";
 
 export interface CapabilityBinding {
   deviceId: string;
@@ -51,7 +51,10 @@ const STATELESS_COMMAND_PATTERN =
 // state (engineState starting -> running, chargingState, ...) follows seconds to
 // minutes later as a pushed event. Never wait for that state inside one request.
 // Keyed by the raw capability id so generic names (on, off, stop) stay unaffected.
+// A door lock's receipt is not proof either: the lock reports its own state as a
+// pushed `lock` event, and some models ignore `lock` without any error.
 const RECEIPT_ONLY_CAPABILITIES = new Set([
+  "lock",
   "vehicleBattery",
   "vehicleDoorState",
   "vehicleEngine",
@@ -99,7 +102,11 @@ export class AdvancedCommandCatalog {
       }
       for (const command of result.commands ?? []) {
         const descriptor = descriptorFor(binding, command);
-        const blocked = safeAdvancedCommandReason(descriptor);
+        // The descriptor carries only an opaque alias, so door-code management is
+        // recognised here, where the raw capability id is still known.
+        const blocked = isDoorCodeCapability(binding.rawCapability)
+          ? "dangerous_command"
+          : safeAdvancedCommandReason(descriptor);
         if (blocked) {
           pushOmission(binding, omission(binding, blocked, command.name));
           continue;

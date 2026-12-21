@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from math import isfinite
 import logging
 import re
@@ -256,6 +256,30 @@ class BridgeCommandResult:
     )
 
 
+@dataclass(frozen=True)
+class SuggestedObjectId:
+    """The object ID one live entity suggested, and the names it came from."""
+
+    object_id: str
+    naming_inputs: tuple[str, str | None]
+
+
+def registry_row_key(domain: object, unique_id: object) -> str:
+    """Return one stable key for a registry row of this integration."""
+    return f"{getattr(domain, 'value', domain)}|{unique_id}"
+
+
+def device_naming_inputs(
+    inventory: BridgeInventory, device: BridgeDevice
+) -> tuple[str, str | None]:
+    """Return the names a device's object IDs are built from."""
+    room = inventory.rooms.get(device.room_id) if device.room_id else None
+    return (
+        device.name,
+        room[1] if room is not None and room[0] == device.location_id else None,
+    )
+
+
 @dataclass
 class SmartThingsWebRuntime:
     """Config-entry runtime state."""
@@ -270,6 +294,10 @@ class SmartThingsWebRuntime:
     device_listeners: dict[str, set[Callable[[], None]]] = field(default_factory=dict)
     image_updates: dict[str, BridgeImageUpdate] = field(default_factory=dict)
     listener_coalesce_ms: int = 0
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    suggested_object_ids: dict[str, SuggestedObjectId] = field(default_factory=dict)
+    entity_id_record: Any = None
+    entity_id_store: Any = None
     _pending_listeners: set[Callable[[], None]] = field(
         default_factory=set, init=False, repr=False
     )
@@ -303,6 +331,14 @@ class SmartThingsWebRuntime:
         self.device_listeners.setdefault(device_id, set()).add(listener)
         return lambda: self._remove_scoped_listener(
             self.device_listeners, device_id, listener
+        )
+
+    def remember_suggested_object_id(
+        self, domain: str, unique_id: str, object_id: str, device: BridgeDevice
+    ) -> None:
+        """Remember which object ID a new entity asked Home Assistant for."""
+        self.suggested_object_ids[registry_row_key(domain, unique_id)] = SuggestedObjectId(
+            object_id, device_naming_inputs(self.inventory, device)
         )
 
     async def handle_event(self, event: dict[str, Any]) -> bool:
@@ -2049,6 +2085,104 @@ def _air_conditioner_command(
         commands=(command.command,),
     )
     return command if safe_observed_control(safety_control) else None
+
+
+@dataclass(frozen=True)
+class ThermostatBinding:
+    """Exact state and Advanced command pairs of one SmartThings thermostat.
+
+    Everything belongs to the component of the bound ``thermostatMode`` state,
+    so a second zone of a multi-component thermostat is never mixed in. A
+    command is None unless the catalog publishes exactly one usable descriptor
+    beside its state; the observed web control stays the fallback then.
+    """
+
+    mode_state: BridgeState
+    mode_command: BridgeCommandDescriptor | None = None
+    supported_state: BridgeState | None = None
+    heating_state: BridgeState | None = None
+    heating_command: BridgeCommandDescriptor | None = None
+    cooling_state: BridgeState | None = None
+    cooling_command: BridgeCommandDescriptor | None = None
+
+
+def thermostat_binding(device: BridgeDevice | None) -> ThermostatBinding | None:
+    """Return the bindings of the main (or only) thermostat component."""
+    if device is None:
+        return None
+    mode_state = _air_conditioner_state(device, "thermostatMode", None)
+    if mode_state is None:
+        return None
+    heating_state = _air_conditioner_state(
+        device, "heatingSetpoint", mode_state.component
+    )
+    cooling_state = _air_conditioner_state(
+        device, "coolingSetpoint", mode_state.component
+    )
+    return ThermostatBinding(
+        mode_state=mode_state,
+        mode_command=_air_conditioner_command(
+            device, mode_state, "setThermostatMode", {"string"}
+        ),
+        supported_state=air_conditioner_sibling(
+            device, mode_state, "supportedThermostatModes"
+        ),
+        heating_state=heating_state,
+        heating_command=(
+            _air_conditioner_command(
+                device, heating_state, "setHeatingSetpoint", {"integer", "number"}
+            )
+            if heating_state is not None
+            else None
+        ),
+        cooling_state=cooling_state,
+        cooling_command=(
+            _air_conditioner_command(
+                device, cooling_state, "setCoolingSetpoint", {"integer", "number"}
+            )
+            if cooling_state is not None
+            else None
+        ),
+    )
+
+
+DOOR_LOCK_CAPABILITY_ROLE = "lock"
+
+
+def door_lock_command(
+    device: BridgeDevice | None, state: BridgeState, command_name: str
+) -> BridgeCommandDescriptor | None:
+    """Return the one published lock/unlock command beside a ``lock`` state.
+
+    The Bridge gives the ``lock`` role only to the standard SmartThings lock
+    capability, so garage doors, valves and vendor capabilities never match.
+    """
+    if device is None or state.attribute != "lock":
+        return None
+    matches = [
+        command
+        for command in device.commands
+        if (command.component, command.capability, command.command)
+        == (state.component, state.capability, command_name)
+        and command.capability_role == DOOR_LOCK_CAPABILITY_ROLE
+    ]
+    if len(matches) != 1:
+        return None
+    command = matches[0]
+    if (
+        command.transport != "advanced"
+        or command.confirmation != "accepted_receipt"
+        or command.arguments
+    ):
+        return None
+    if any(
+        omission.component == state.component
+        and omission.capability == state.capability
+        and omission.command in (None, command_name)
+        for omission in device.command_omissions
+    ):
+        return None
+    return command
 
 
 def select_controls(device: BridgeDevice) -> list[BridgeControl]:

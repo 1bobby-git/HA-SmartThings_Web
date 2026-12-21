@@ -13,7 +13,11 @@ from .location_automation import RuleButtonLogic, location_rules
 from . import SmartThingsWebConfigEntry
 from .command_controls import CatalogCommandEntityMixin, catalog_commands, command_suffix
 from .bridge_client import BridgeClientError, bridge_error_message
-from .entity import SmartThingsWebDeviceEntity, suggested_entity_object_id
+from .entity import (
+    SmartThingsWebDeviceEntity,
+    set_initial_entity_id,
+    suggested_entity_object_id,
+)
 from .models import (
     BridgeControl,
     BridgeDevice,
@@ -135,8 +139,7 @@ class SmartThingsWebButton(SmartThingsWebDeviceEntity, ButtonEntity):
             self._attr_suggested_object_id = suggested_entity_object_id(
                 runtime, device, "refresh"
             )
-            if self._attr_suggested_object_id is not None:
-                self.entity_id = f"button.{self._attr_suggested_object_id}"
+            set_initial_entity_id(self, self._attr_suggested_object_id, runtime, device)
 
     @property
     def available(self) -> bool:

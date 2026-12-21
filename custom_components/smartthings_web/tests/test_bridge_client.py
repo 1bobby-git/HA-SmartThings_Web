@@ -528,11 +528,19 @@ class BridgeCommandTimeoutTests(IsolatedAsyncioTestCase):
             "dev_001",
         )
         self.assertEqual(role_catalog.commands[0].capability_role, "speechsynthesis")
+        lock_command = {
+            **descriptor, "capability": "identifier_74292182f118", "capabilityRole": "lock",
+            "command": "unlock", "arguments": [], "label": "unlock", "labelSource": "capability",
+        }
+        lock_catalog = parse_command_catalog({**valid, "commands": [lock_command]}, "dev_001")
+        self.assertEqual(lock_catalog.commands[0].capability_role, "lock")
         for command in (
             {**descriptor, "rawCapability": "550e8400-e29b-41d4-a716-446655440000"},
             {**descriptor, "token": "secret-token"},
             {**descriptor, "capabilityRole": "identifier_74292182f118"},
             {**descriptor, "capabilityRole": "smartthings.speechSynthesis"},
+            {**descriptor, "capabilityRole": "lockCodes"},
+            {**descriptor, "capabilityRole": "garagedoorcontrol"},
             {
                 **descriptor,
                 "arguments": [

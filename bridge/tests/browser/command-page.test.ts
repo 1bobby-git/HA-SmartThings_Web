@@ -259,6 +259,47 @@ describe("SmartThingsWebUiCommandExecutor", () => {
     expect(manager.openCommandPage).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["a client error", async () => { throw { code: 422, className: "unprocessable", name: "Unprocessable", message: "secret raw-device", data: { deviceId: "raw-device" } }; }, "http_422"],
+    ["a status code", async () => { throw Object.assign(new Error("secret"), { statusCode: 403 }); }, "http_403"],
+    ["a known error class", async () => { throw { className: "not-found", message: "secret" }; }, "error_notfound"],
+    ["an unknown error class", async () => { throw { className: "raw-device", message: "secret" }; }, "exception"],
+    ["a plain error", async () => { throw new Error("secret raw-device"); }, "exception"],
+    ["a hostile error", async () => { throw { get code() { throw new Error("secret"); } }; }, "exception"],
+    ["a failed status", async () => ({ status: "request_denied secret" }), "status_denied"],
+    ["an error code in the answer", async () => ({ code: 409, message: "secret" }), "http_409"],
+    ["an odd error code", async () => ({ statusCode: 40_103 }), "http_other"],
+    ["a negative ok flag", async () => ({ ok: false, body: "secret" }), "not_ok"],
+    ["a failed result", async () => ({ data: { results: [{ status: "ACCEPTED" }, { status: "FAILED", id: "secret" }] } }), "result_fail"],
+    ["an unknown result", async () => ({ data: { results: [{ status: "secret raw-device" }] } }), "result_other"]
+  ])("keeps only a closed reason for %s", async (_name, patch, reason) => {
+    const { diagnostics, error } = await failedNativeCommand(vi.fn(patch as () => Promise<unknown>));
+    expect(error.message).toBe("command_execution_failed");
+    expect(error.nativeReason).toBe(reason);
+    expect(reason).toMatch(/^[a-z0-9_]{1,32}$/u);
+    expect(JSON.stringify({ ...error, message: error.message, diagnostics })).not.toMatch(/secret|raw-device/u);
+    expect(diagnostics).toEqual(["foreground_requested", "native_command_failed"]);
+  });
+
+  test("tells a native timeout from other failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = failedNativeCommand(vi.fn(() => new Promise(() => undefined)));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await pending).error.nativeReason).toBe("timeout");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("reports a page that cannot evaluate and ignores an unexpected page answer", async () => {
+    const broken = await failedNativeCommand(undefined, async () => { throw new Error("secret navigation"); });
+    expect(broken.error.nativeReason).toBe("evaluate_failed");
+    const unexpected = await failedNativeCommand(undefined, async () => "failed:raw-device <secret>");
+    expect(unexpected.error.message).toBe("command_execution_failed");
+    expect(unexpected.error).not.toHaveProperty("nativeReason");
+  });
+
   test("treats negative native device command results as failed", async () => {
     const keeper = new FakeCommandPage() as FakeCommandPage & {
       evaluate: <Result, Argument>(
@@ -3756,6 +3797,43 @@ describe("SmartThingsWebUiCommandExecutor", () => {
     expect(discoveryPage.close).toHaveBeenCalledTimes(1);
   });
 });
+
+/** Runs one thermostat-mode option through the native path and returns the failure. */
+async function failedNativeCommand(
+  patch: ReturnType<typeof vi.fn> | undefined,
+  evaluate?: () => Promise<unknown>
+): Promise<{ diagnostics: string[]; error: Error & { nativeReason?: string } }> {
+  const keeper = new FakeCommandPage() as FakeCommandPage & { evaluate: unknown };
+  keeper.evaluate = evaluate ?? nativeClientEvaluate(patch!);
+  const diagnostics: string[] = [];
+  const executor = new SmartThingsWebUiCommandExecutor(
+    () => ({ currentKeeper: () => keeper, openCommandPage: async () => new FakeCommandPage() }) as never,
+    undefined,
+    {
+      onDiagnostic: (stage) => diagnostics.push(stage),
+      resolveRawDeviceId: () => "raw-device",
+      resolveRawIdentifier: (alias) =>
+        ({ identifier_main: "main", identifier_thermostat: "thermostatMode" })[alias]
+    }
+  );
+  const error = await executor.executeLocationNative({
+    action: "setOption",
+    arguments: ["off"],
+    attribute: "thermostatMode",
+    capability: "identifier_thermostat",
+    command: "setOption",
+    component: "identifier_main",
+    controlId: "identifier_mode",
+    deviceId: "dev_001",
+    deviceName: "Safe thermostat",
+    locationId: "loc_001",
+    optionCommand: "off"
+  }).then(
+    () => { throw new Error("expected a native failure"); },
+    (reason: unknown) => reason as Error & { nativeReason?: string }
+  );
+  return { diagnostics, error };
+}
 
 function nativeClientEvaluate(
   patch: ReturnType<typeof vi.fn>

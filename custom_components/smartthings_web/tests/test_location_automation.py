@@ -229,6 +229,12 @@ class LocationAutomationEntityTests(unittest.TestCase):
             target_type="rule", target_id="identifier_rule1", command="execute", arguments=[]
         )
 
+    def test_rules_device_does_not_use_the_deprecated_parent_link(self) -> None:
+        # Home Assistant 2026.12 reports via_device and stops accepting it in 2027.8.
+        button = SmartThingsWebRuleButton(self.runtime, location_rules(self.runtime)[0])
+        self.assertNotIn("via_device", button._attr_device_info)
+        self.assertIn("identifiers", button._attr_device_info)
+
     def test_bridge_errors_become_home_assistant_errors(self) -> None:
         self.client.async_execute_command.side_effect = BridgeClientError("command_confirmation_timeout")
         select = SmartThingsWebLocationModeSelect(self.runtime)

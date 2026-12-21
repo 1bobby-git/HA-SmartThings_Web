@@ -34,6 +34,23 @@ class FakeSession implements AuthenticatedAdvancedSession {
 }
 
 describe("AdvancedCommandAdapter", () => {
+  test.each(["lockCodes", "samsungce.lockUsers"])(
+    "never posts a %s command left in an older cached catalog",
+    async (rawCapability) => {
+      const session = new FakeSession({ results: [{ id: "command-1", status: "ACCEPTED" }] });
+      const adapter = new AdvancedCommandAdapter({
+        session,
+        resolveRawDeviceId: () => "raw-device",
+        resolveRawIdentifier: (value) => ({ identifier_main: "main", identifier_9b3c4d: rawCapability })[value]
+      });
+      await expect(adapter.execute({
+        deviceId: "dev_001", component: "identifier_main", capability: "identifier_9b3c4d",
+        command: "deleteCode", arguments: [1]
+      })).rejects.toMatchObject({ advancedCode: "unsupported" });
+      expect(session.requestMock).not.toHaveBeenCalled();
+    }
+  );
+
   test("posts a dynamic command body with resolved raw identifiers", async () => {
     const session = new FakeSession({ results: [{ id: "command-1", status: "ACCEPTED" }] });
     const adapter = new AdvancedCommandAdapter({

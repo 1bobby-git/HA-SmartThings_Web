@@ -32,7 +32,7 @@ import {
   type AdvancedCommandCatalogResult,
   type CapabilityBinding as AdvancedCommandCatalogBinding
 } from "./advanced/command-catalog.js";
-import { isAdvancedCommandCapabilityRole } from "./advanced/command-catalog-types.js";
+import { commandCapabilityRole } from "./advanced/command-catalog-types.js";
 import {
   CapabilityDefinitionCache,
   parseCapabilityDefinition
@@ -128,7 +128,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.93";
+const bridgeVersion = "1.8.94";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
@@ -1898,18 +1898,20 @@ function advancedCommandCatalogBindings(
     for (const binding of capabilityBindings) {
       const rawComponent = volatileIdentifiers.rawIdentifier(binding.component);
       const rawCapability = volatileIdentifiers.rawIdentifier(binding.capability);
-      const capabilityRole = volatileIdentifiers.semanticIdentifierRole(binding.capability);
       if (!rawComponent || !rawCapability) {
         unresolvedDeviceIds.add(device.id);
         deviceBindings.length = 0;
         break;
       }
+      const capabilityRole = commandCapabilityRole(
+        rawCapability, volatileIdentifiers.semanticIdentifierRole(binding.capability)
+      );
       deviceBindings.push({
         deviceId: device.id,
         component: binding.component,
         ...(binding.componentRole ? { componentRole: binding.componentRole } : {}),
         capability: binding.capability,
-        ...(isAdvancedCommandCapabilityRole(capabilityRole) ? { capabilityRole } : {}),
+        ...(capabilityRole ? { capabilityRole } : {}),
         rawCapability,
         version: binding.version
       });

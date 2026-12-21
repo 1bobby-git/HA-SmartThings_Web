@@ -59,7 +59,7 @@ def registration(follow=True, source="advanced", ready=True):
                  location_id="loc_001", registered_metadata={}, CONF_SYNC_ROOMS="sync_rooms", DEFAULT_SYNC_ROOMS=True,
                  resolve_room_area=resolve_room_area, sync_device_area=sync_device_area,
                  room_free_display_name=lambda _r, d: d.name,
-                 device_info_for=lambda d, **kw: {"name": d.name, "model": device_model(d)})
+                 device_registry_fields=lambda d, **kw: {"name": d.name, "model": device_model(d)})
     tree = ast.parse((ROOT / "__init__.py").read_text())
     setup = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry")
     callback = next(n for n in setup.body if isinstance(n, ast.FunctionDef) and n.name == "register_devices")

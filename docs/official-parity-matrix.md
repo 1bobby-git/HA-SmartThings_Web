@@ -36,12 +36,12 @@ shape is observed; value-only swatches remain read-only.
 | `alarm_control_panel` | Not an official SmartThings platform. | Added specifically for the pushed SmartThings Home Monitor location arm state. |
 | `image` | Not an official SmartThings platform. | Added for refreshed camera still images cached from observed SmartThings Web thumbnail traffic; pixels are never used as device state. |
 | `cover` | Window-shade state, position, and observed shade commands. | Implemented for `windowShade`, `shadeLevel`, and observed shade controls; unsupported actions remain hidden. |
-| `climate` | Thermostat mode, temperature, setpoints, and supported modes. | Implemented for thermostat evidence; target/mode controls require observed slider/enumerated controls. |
+| `climate` | Thermostat mode, temperature, setpoints, and supported modes. | Implemented for thermostat evidence; mode and setpoints use the exact catalog commands, with the observed slider/enumerated controls as fallback. |
 | `select` | Enumerated capability options with a typed command. | Implemented only for observed enumerated controls with explicit options and outside richer primary domains. |
 | `event` | Momentary capability events. | Standard button state and `supportedButtonValues` are combined into a push-driven button event entity, including repeated events distinguished by sequence and `updatedAt`. |
 | `time` | Writable time capabilities. | Not created without an observed writable time control; timestamp content remains a sensor. |
 | `update` | Installed/latest firmware version with optional install semantics. | `currentVersion`, `availableVersion`, state, and update availability are combined into one read-only firmware update entity. Install remains hidden because no safe observed web install control exists. |
-| `lock` | Lock/unlock commands and lock state. | Deliberately read-only through sensor fallback until the dangerous-command gate is explicitly enabled and verified. |
+| `lock` | Lock/unlock commands and lock state. | Standard `lock` capability and vehicle doors get a lock entity (argument-free `lock`/`unlock`, receipt only, no PIN check). Door code management, `unlatch` and `unlockWithTimeout` stay blocked. |
 | `valve` | Valve state and open/close commands. | Deliberately not controllable; water-leak state is a binary sensor and is not treated as a valve. |
 | `vacuum` | Robot state and verified cleaning commands. | No verified normalized control candidate. |
 | `water_heater` | Operation mode and temperature controls. | No verified normalized control candidate. |

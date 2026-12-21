@@ -103,6 +103,31 @@ def _install_homeassistant_stubs() -> None:
     aiohttp_client.async_get_clientsession = lambda _hass: None  # type: ignore[attr-defined]
     sys.modules["homeassistant.helpers.aiohttp_client"] = aiohttp_client
 
+    storage = ModuleType("homeassistant.helpers.storage")
+
+    class Store:
+        """In-memory stand-in for Home Assistant's JSON storage files."""
+
+        files: dict[str, object] = {}
+
+        def __init__(self, _hass: object, _version: int, key: str) -> None:
+            self.key = key
+
+        async def async_load(self) -> object:
+            return self.files.get(self.key)
+
+        async def async_save(self, data: object) -> None:
+            self.files[self.key] = data
+
+        def async_delay_save(self, data_func: Callable[[], object], _delay: float) -> None:
+            self.files[self.key] = data_func()
+
+        async def async_remove(self) -> None:
+            self.files.pop(self.key, None)
+
+    storage.Store = Store  # type: ignore[attr-defined]
+    sys.modules["homeassistant.helpers.storage"] = storage
+
     util = ModuleType("homeassistant.util")
 
     def _stub_slugify(value: object) -> str:
@@ -149,7 +174,17 @@ from smartthings_web.const import (  # noqa: E402
     CONTROL_MODE_SAFE_CONTROL,
     DOMAIN,
 )
-from smartthings_web.models import BridgeControl, BridgeDevice, BridgeInventory, BridgeState  # noqa: E402
+from smartthings_web.entity_id_ownership import EntityIdRecord  # noqa: E402
+from smartthings_web.models import (  # noqa: E402
+    BridgeControl,
+    BridgeDevice,
+    BridgeInventory,
+    BridgeState,
+    SmartThingsWebRuntime,
+    SuggestedObjectId,
+    device_naming_inputs,
+    registry_row_key,
+)
 import smartthings_web.__init__ as integration  # noqa: E402
 import smartthings_web.naming as naming_module  # noqa: E402
 
@@ -346,6 +381,31 @@ class EmptyLocationInventoryRecoveryTests(unittest.TestCase):
         self.assertEqual(client.inventory_calls, 1)
         self.assertIn("dev_office", result.devices)
 
+def generated_by_integration(
+    entry: SimpleNamespace, inventory: BridgeInventory, *rows: SimpleNamespace
+) -> SimpleNamespace:
+    """Give the entry a record that says these rows still have generated IDs."""
+    record = EntityIdRecord()
+    for row in rows:
+        device = max(
+            (
+                item
+                for item in inventory.devices.values()
+                if row.unique_id.startswith(f"{item.device_id}_")
+            ),
+            key=lambda item: len(item.device_id),
+        )
+        record.set(
+            registry_row_key(row.domain, row.unique_id),
+            row.entity_id,
+            device_naming_inputs(inventory, device),
+        )
+    entry.runtime_data = SimpleNamespace(
+        entity_id_record=record, suggested_object_ids={}, started_at=None
+    )
+    return entry
+
+
 class EntityRegistryMigrationTests(unittest.TestCase):
     """Keep stale fan cleanup tightly scoped to this config entry."""
 
@@ -353,10 +413,10 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         state = BridgeState("main", "contactSensor", "contact", "closed", None, "2026-09-14T00:00:00Z")
         device = BridgeDevice("dev_door", "loc_001", None, "Hwajangsil Doeosenseo", "contact_sensor", True, states={state.key: state})
         inventory = BridgeInventory(1, True, "1.8.48", "1", {"loc_001": "Home"}, {}, {device.device_id: device})
-        for old_object_id, original_name, suggested in (
-            ("ts0203_close_sensor_contact", "열림 감지", "ts0203_close_sensor_contact"),
-            ("hwajangsil_doeosenseo_yeolrim_gamji", "열림 감지", "hwajangsil_doeosenseo_yeolrim_gamji"),
-            ("hwajangsil_doeosenseo_contact", "열림 감지", "hwajangsil_doeosenseo_yeolrim_gamji"),
+        for old_object_id, original_name, suggested, recorded in (
+            ("ts0203_close_sensor_contact", "열림 감지", "ts0203_close_sensor_contact", True),
+            ("hwajangsil_doeosenseo_yeolrim_gamji", "Yeolrim Gamji", "hwajangsil_doeosenseo_yeolrim_gamji", False),
+            ("hwajangsil_doeosenseo_contact", "열림 감지", "hwajangsil_doeosenseo_yeolrim_gamji", False),
         ):
             with self.subTest(old_object_id=old_object_id):
                 row = SimpleNamespace(entity_id=f"binary_sensor.{old_object_id}", domain="binary_sensor", platform=DOMAIN,
@@ -364,28 +424,39 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                     disabled_by=None, original_name=original_name, object_id_base="열림 감지", suggested_object_id=suggested)
                 registry = FakeRegistry([row]); self.patch_registry(registry)
                 entry = SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"})
+                if recorded: generated_by_integration(entry, inventory, row)
                 for _ in range(3): _migrate_entity_registry(object(), entry, inventory)
                 self.assertEqual(row.entity_id, "binary_sensor.hwajangsil_doeosenseo_contact")
-                self.assertEqual(row.suggested_object_id, "hwajangsil_doeosenseo_contact")
-                self.assertEqual(row.object_id_base, "contact")
+                renamed = old_object_id != "hwajangsil_doeosenseo_contact"
+                # Home Assistant rewrites the hints of an untouched row on setup.
+                self.assertEqual(
+                    (row.object_id_base, row.suggested_object_id),
+                    (None, "hwajangsil_doeosenseo_contact") if renamed else ("열림 감지", suggested),
+                )
                 self.assertEqual(row.original_name, original_name)
                 self.assertEqual(row.unique_id, "dev_door_main_contactSensor_contact")
-                self.assertEqual(registry.get_or_create_calls, 1)
+                self.assertEqual(registry.get_or_create_calls, int(renamed))
                 self.assertLessEqual(len(registry.renamed), 1)
 
     def test_device_rename_follows_only_generated_id_not_user_override(self) -> None:
         from dataclasses import replace
         state = BridgeState("main", "contactSensor", "contact", "closed", None, "2026-09-14T00:00:00Z")
         device = BridgeDevice("dev_door", "loc_001", None, "Old Door", "contact_sensor", True, states={state.key: state})
-        for current, user_name in (("old_door_contact", None), ("my_manual_contact", None), ("old_door_contact", "My custom name")):
-            with self.subTest(current=current, user_name=user_name):
+        # Without a record nobody can tell whether the old name was generated.
+        for current, user_name, recorded in (
+            ("old_door_contact", None, True), ("old_door_contact", None, False),
+            ("my_manual_contact", None, False), ("old_door_contact", "My custom name", True),
+        ):
+            with self.subTest(current=current, user_name=user_name, recorded=recorded):
                 row = SimpleNamespace(entity_id=f"binary_sensor.{current}", domain="binary_sensor", platform=DOMAIN,
                     unique_id="dev_door_main_contactSensor_contact", device_id="uuid_door", name=user_name,
                     disabled_by=None, original_name="열림 감지", object_id_base="contact", suggested_object_id="old_door_contact")
                 registry = FakeRegistry([row]); self.patch_registry(registry)
                 inventory = BridgeInventory(2, True, "1.8.48", "1", {"loc_001": "Home"}, {}, {device.device_id: replace(device, name="New Door")})
-                _migrate_entity_registry(object(), SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}), inventory)
-                expected = "new_door_contact" if current == "old_door_contact" and user_name is None else current
+                entry = SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"})
+                if recorded: generated_by_integration(entry, inventory, row)
+                _migrate_entity_registry(object(), entry, inventory)
+                expected = "new_door_contact" if recorded and user_name is None else current
                 self.assertEqual(row.entity_id, f"binary_sensor.{expected}")
                 self.assertEqual(row.name, user_name)
 
@@ -930,7 +1001,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             "dev_ac",
             "loc_001",
             "room_living",
-            "거실 에어컨",
+            "Geosil Eeokeon",
             "floor_ac",
             True,
             states={state.key: state},
@@ -945,7 +1016,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 bridge_version="0.1.93",
                 protocol_version="4",
                 locations={"loc_001": "Home"},
-                rooms={"room_living": ("loc_001", "거실")},
+                rooms={"room_living": ("loc_001", "Geosil")},
                 devices={device.device_id: device},
             ),
         )
@@ -1044,7 +1115,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             "dev_ac",
             "loc_001",
             "room_living",
-            "거실 에어컨",
+            "Geosil Eeokeon",
             "floor_ac",
             True,
             states={state.key: state},
@@ -1059,7 +1130,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 bridge_version="0.1.93",
                 protocol_version="4",
                 locations={"loc_001": "Home"},
-                rooms={"room_living": ("loc_001", "거실")},
+                rooms={"room_living": ("loc_001", "Geosil")},
                 devices={device.device_id: device},
             ),
         )
@@ -1136,7 +1207,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                     "dev_status2": self._bridge_device("dev_status2", "Status Night", room=None),
                     "dev_away": self._bridge_device("dev_away", "Status Away", room=None),
                     "dev_taken": self._bridge_device("dev_taken", "Taken Source", room=None),
-                    "dev_double": self._bridge_device("dev_double", "조명", room="room_g"),
+                    "dev_double": self._bridge_device("dev_double", "Jomyeong", room="room_g"),
                     "dev_plain": level_only_device("dev_plain", "loc_001", "Plain Lamp"),
                 },
             ),
@@ -1255,6 +1326,10 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
 
         _migrate_entity_registry(object(), entry, inventory)
+        self.assertEqual(registry.renamed, [])
+
+        generated_by_integration(entry, inventory, legacy_media)
+        _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
 
         self.assertEqual(
@@ -1334,6 +1409,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             data={CONF_LOCATION_ID: "loc_001"},
         )
 
+        generated_by_integration(entry, inventory, exact_room, numbered_name, second_name)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
 
@@ -1375,7 +1451,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 locations={"loc_001": "Home"},
                 rooms={"room_g": ("loc_001", "Geosil")},
                 devices={
-                    "dev_window": self._bridge_device("dev_window", "거실 창문센서", room="room_g")
+                    "dev_window": self._bridge_device("dev_window", "Geosil Cangmunsenseo", room="room_g")
                 },
             ),
             subscribe=lambda _callback: (lambda: None),
@@ -1785,6 +1861,10 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             data={CONF_LOCATION_ID: "loc_001"},
         )
 
+        # A user can choose the same ID, so it needs the record to be ours.
+        _migrate_entity_registry(object(), entry, inventory)
+        self.assertEqual(registry.renamed, [])
+        generated_by_integration(entry, inventory, registry_entry)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
 
@@ -1801,7 +1881,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             registry_entry.suggested_object_id,
             "hwajangsil_doeosenseo_contact",
         )
-        self.assertEqual(registry_entry.object_id_base, "contact")
+        self.assertIsNone(registry_entry.object_id_base)
 
     def test_replaces_numbered_presence_ids_with_current_advanced_roles(self) -> None:
         """Role metadata must repair old Presence (1)..(4) registry rows."""
@@ -1874,6 +1954,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             data={CONF_LOCATION_ID: "loc_001"},
         )
 
+        generated_by_integration(entry, inventory, *registry_entries)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
@@ -1888,12 +1969,12 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             ],
         )
         self.assertCountEqual(
-            [entry.object_id_base for entry in registry.entries],
+            [entry.suggested_object_id for entry in registry.entries],
             [
-                "presence_부모님댁",
-                "presence_친정집",
-                "presence_home",
-                "presence_회사",
+                "jaebunyi_jump3_presence_부모님댁",
+                "jaebunyi_jump3_presence_친정집",
+                "jaebunyi_jump3_presence_home",
+                "jaebunyi_jump3_presence_회사",
             ],
         )
 
@@ -2178,21 +2259,13 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
         self.assertEqual(
             [entry.object_id_base for entry in registry_entries],
-            [
-                "presence_부모님댁",
-                "presence_친정집",
-                "presence_home",
-                "presence_회사",
-            ],
+            [None, None, None, None],
         )
         self.assertEqual(
             custom_named_entry.entity_id,
             "binary_sensor.gyeongsugyi_s22_presence_custom",
         )
-        self.assertEqual(
-            custom_named_entry.object_id_base,
-            "presence_custom",
-        )
+        self.assertIsNone(custom_named_entry.object_id_base)
         self.assertEqual(
             custom_named_entry.suggested_object_id,
             "gyeongsugyi_s22_presence_custom",
@@ -2295,7 +2368,11 @@ class EntityRegistryMigrationTests(unittest.TestCase):
 
         _migrate_entity_registry(
             object(),
-            SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+            generated_by_integration(
+                SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+                inventory,
+                *registry_entries,
+            ),
             inventory,
         )
 
@@ -2580,7 +2657,11 @@ class EntityRegistryMigrationTests(unittest.TestCase):
 
         _migrate_entity_registry(
             object(),
-            SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+            generated_by_integration(
+                SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+                inventory,
+                *registry_entries,
+            ),
             inventory,
         )
 
@@ -2676,7 +2757,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 "회사": "hoesa",
             }.items():
                 text = text.replace(source, replacement)
-            return original_integration_slugify(text)
+            return original_naming_slugify(text)
 
         integration.slugify = ha_style_slugify
         naming_module.slugify = ha_style_slugify
@@ -2698,12 +2779,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
         self.assertEqual(
             [item.object_id_base for item in registry_entries],
-            [
-                "presence_bumonimdaeg",
-                "presence_cinjeongjib",
-                "presence_home",
-                "presence_hoesa",
-            ],
+            [None, None, None, None],
         )
         self.assertEqual(
             [item.suggested_object_id for item in registry_entries],
@@ -2737,7 +2813,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             object(), SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}), inventory
         )
         self.assertEqual(row.entity_id, "binary_sensor.iphone_presence")
-        self.assertEqual(row.object_id_base, "presence")
+        self.assertIsNone(row.object_id_base)
         self.assertEqual(row.suggested_object_id, "iphone_presence")
 
     def test_generated_advanced_on_suffix_migrates_to_device_name(self) -> None:
@@ -2770,7 +2846,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         self.assertEqual(row.entity_id, "switch.home_assistant_integration_switch")
 
     def test_rebased_role_metadata_repairs_accumulated_restore_hints(self) -> None:
-        """Collapse role suffixes already accumulated by earlier restore passes."""
+        """Leave old hints of a correct ID to the entity's own setup, which replaces them."""
         parent_state = BridgeState(
             "identifier_7091628e9151",
             "presenceSensor",
@@ -2833,7 +2909,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         original_naming_slugify = naming_module.slugify
 
         def ha_style_slugify(value: object) -> str:
-            return original_integration_slugify(
+            return original_naming_slugify(
                 str(value).replace("부모님댁", "bumonimdaeg")
             )
 
@@ -2850,11 +2926,8 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             registry_entry.entity_id,
             "binary_sensor.gyeongsugyi_s22_presence_bumonimdaeg",
         )
-        self.assertEqual(registry_entry.object_id_base, "presence_bumonimdaeg")
-        self.assertEqual(
-            registry_entry.suggested_object_id,
-            "gyeongsugyi_s22_presence_bumonimdaeg",
-        )
+        self.assertEqual(registry.renamed, [])
+        self.assertEqual(registry.get_or_create_calls, 0)
 
     def test_fallback_id_repair_uses_original_name_when_it_is_not_stale(self) -> None:
         """Re-apply role suffixes instead of preserving stale duplicated suffixes."""
@@ -2922,7 +2995,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 )
             ],
         )
-        self.assertEqual(registry_entry.object_id_base, "presence_home")
+        self.assertIsNone(registry_entry.object_id_base)
         self.assertEqual(
             registry_entry.suggested_object_id,
             "gyeongsugyi_s22_presence_home",
@@ -2986,7 +3059,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 )
             ],
         )
-        self.assertEqual(registry_entry.object_id_base, "presence")
+        self.assertIsNone(registry_entry.object_id_base)
         self.assertEqual(
             registry_entry.suggested_object_id,
             "gyeongsugyi_s22_presence",
@@ -3070,10 +3143,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             occupied_entry.entity_id,
             "binary_sensor.gyeongsugyi_s22_presence",
         )
-        self.assertEqual(
-            stale_entry.object_id_base,
-            "presence",
-        )
+        self.assertIsNone(stale_entry.object_id_base)
         self.assertEqual(
             stale_entry.suggested_object_id,
             "gyeongsugyi_s22_presence_2",
@@ -3197,7 +3267,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         self.assertEqual(base_entry.entity_id, "binary_sensor.iphone_presence")
         repaired_entry = registry.async_get("binary_sensor.iphone_presence_2")
         self.assertIsNotNone(repaired_entry)
-        self.assertEqual(repaired_entry.object_id_base, "presence")
+        self.assertIsNone(repaired_entry.object_id_base)
         self.assertEqual(repaired_entry.suggested_object_id, "iphone_presence_2")
 
         _migrate_entity_registry(object(), entry, inventory)
@@ -3286,7 +3356,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
         self.assertEqual(base_entry.entity_id, "binary_sensor.iphone_presence")
         self.assertEqual(occupied_entry.entity_id, "binary_sensor.iphone_presence_2")
-        self.assertEqual(stale_entry.object_id_base, "presence")
+        self.assertIsNone(stale_entry.object_id_base)
         self.assertEqual(stale_entry.suggested_object_id, "iphone_presence_3")
 
     def test_same_name_fallback_advances_past_a_reserved_state_id(self) -> None:
@@ -3381,7 +3451,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
         self.assertEqual(stale_entry.entity_id, "binary_sensor.iphone_presence_3")
         self.assertEqual(base_entry.entity_id, "binary_sensor.iphone_presence")
-        self.assertEqual(stale_entry.object_id_base, "presence")
+        self.assertIsNone(stale_entry.object_id_base)
         self.assertEqual(stale_entry.suggested_object_id, "iphone_presence_3")
 
     def test_same_name_fallback_repair_preserves_user_name_while_rebasing_id(self) -> None:
@@ -3464,7 +3534,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             "binary_sensor.iphone_presence_2",
         )
         self.assertEqual(stale_entry.name, "My iPhone presence")
-        self.assertEqual(stale_entry.object_id_base, "presence")
+        self.assertIsNone(stale_entry.object_id_base)
         self.assertEqual(stale_entry.suggested_object_id, "iphone_presence_2")
 
     def test_reserved_state_id_does_not_abort_numbered_id_repair(self) -> None:
@@ -3535,30 +3605,28 @@ class EntityRegistryMigrationTests(unittest.TestCase):
 
         active_states = ActiveStates()
 
+        inventory = BridgeInventory(
+            sequence=1,
+            ready=True,
+            bridge_version="0.1.121",
+            protocol_version="4",
+            locations={"loc_001": "Home"},
+            rooms={"room_bathroom": ("loc_001", "Hwajangsil")},
+            devices={device.device_id: device},
+        )
         _migrate_entity_registry(
             SimpleNamespace(states=active_states),
-            SimpleNamespace(
-                entry_id="entry_001",
-                data={CONF_LOCATION_ID: "loc_001"},
+            generated_by_integration(
+                SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+                inventory,
+                registry_entry,
             ),
-            BridgeInventory(
-                sequence=1,
-                ready=True,
-                bridge_version="0.1.121",
-                protocol_version="4",
-                locations={"loc_001": "Home"},
-                rooms={"room_bathroom": ("loc_001", "Hwajangsil")},
-                devices={device.device_id: device},
-            ),
+            inventory,
         )
 
         self.assertEqual(
             registry_entry.entity_id,
             "binary_sensor.hwajangsil_doeosenseo_contact_4",
-        )
-        self.assertEqual(
-            registry_entry.suggested_object_id,
-            "hwajangsil_doeosenseo_contact",
         )
         self.assertEqual(active_states.removed, [])
 
@@ -3636,21 +3704,23 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         registry = RestoredStateRegistry([registry_entry])
         self.patch_registry(registry)
 
+        inventory = BridgeInventory(
+            sequence=1,
+            ready=True,
+            bridge_version="0.1.134",
+            protocol_version="4",
+            locations={"loc_001": "Home"},
+            rooms={"room_bathroom": ("loc_001", "Hwajangsil")},
+            devices={device.device_id: device},
+        )
         _migrate_entity_registry(
             SimpleNamespace(states=fake_states),
-            SimpleNamespace(
-                entry_id="entry_001",
-                data={CONF_LOCATION_ID: "loc_001"},
+            generated_by_integration(
+                SimpleNamespace(entry_id="entry_001", data={CONF_LOCATION_ID: "loc_001"}),
+                inventory,
+                registry_entry,
             ),
-            BridgeInventory(
-                sequence=1,
-                ready=True,
-                bridge_version="0.1.134",
-                protocol_version="4",
-                locations={"loc_001": "Home"},
-                rooms={"room_bathroom": ("loc_001", "Hwajangsil")},
-                devices={device.device_id: device},
-            ),
+            inventory,
         )
 
         self.assertEqual(fake_states.removed, [canonical_entity_id])
@@ -3716,6 +3786,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             data={CONF_LOCATION_ID: "loc_001"},
         )
 
+        generated_by_integration(entry, inventory, registry_entry)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
@@ -3800,7 +3871,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             ],
         )
         self.assertEqual(registry_entry.entity_id, "sensor.fridge_temperature")
-        self.assertEqual(registry_entry.object_id_base, "temperature")
+        self.assertIsNone(registry_entry.object_id_base)
         self.assertEqual(
             registry_entry.suggested_object_id,
             "fridge_temperature",
@@ -3856,7 +3927,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         )
 
         self.assertEqual(registry_entry.entity_id, "sensor.fridge_temperature")
-        self.assertEqual(registry_entry.object_id_base, "temperature")
+        self.assertIsNone(registry_entry.object_id_base)
         self.assertEqual(registry_entry.suggested_object_id, "fridge_temperature")
         self.assertLess(len(registry_entry.entity_id), 80)
 
@@ -3925,10 +3996,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             registry_entry.entity_id,
             "sensor.naengjanggo_supported_full_fridge_modes",
         )
-        self.assertEqual(
-            registry_entry.object_id_base,
-            "supported_full_fridge_modes",
-        )
+        self.assertIsNone(registry_entry.object_id_base)
         self.assertEqual(
             registry_entry.suggested_object_id,
             "naengjanggo_supported_full_fridge_modes",
@@ -3936,7 +4004,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         self.assertLess(len(registry_entry.entity_id), 80)
 
     def test_localized_role_suffix_metadata_converges_without_websocket_churn(self) -> None:
-        """Collapse the live ``단일 도어`` restore-metadata feedback loop once."""
+        """Never write the live ``단일 도어`` restore metadata back and forth."""
         states: list[BridgeState] = []
         for role in ("onedoor", "freezer"):
             component = f"identifier_component_{role}"
@@ -4007,14 +4075,12 @@ class EntityRegistryMigrationTests(unittest.TestCase):
         _migrate_entity_registry(object(), entry, inventory)
         _migrate_entity_registry(object(), entry, inventory)
 
-        expected_base = integration.slugify("Contact (단일 도어)")
-        self.assertEqual(registry_entry.object_id_base, expected_base)
         self.assertEqual(
-            registry_entry.suggested_object_id,
-            f"naengjanggo_{expected_base}",
+            registry_entry.entity_id, "binary_sensor.naengjanggo_contact_danil_doeo"
         )
         self.assertEqual(registry_entry.original_name, "Contact (단일 도어)")
-        self.assertEqual(registry.get_or_create_calls, 1)
+        self.assertEqual(registry.get_or_create_calls, 0)
+
     def test_primary_switch_name_collision_uses_device_name_numbered_ids(self) -> None:
         """Use only the device name and a numeric suffix across config entries."""
         registry, devices = self._primary_switch_collision_registry()
@@ -4116,10 +4182,9 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 self._primary_switch_collision_inventory(devices),
             )
 
-            custom_object_id = custom_entity_id.partition(".")[2]
             self.assertEqual(registry.renamed, [], custom_entity_id)
             self.assertEqual(home_entry.entity_id, custom_entity_id)
-            self.assertEqual(home_entry.suggested_object_id, custom_object_id)
+            self.assertEqual(registry.get_or_create_calls, 0)
             self.assertEqual(spark_entry.entity_id, "switch.meoltitaeb")
 
     def test_preserves_user_named_numbered_id_and_restore_suggestion(self) -> None:
@@ -4215,7 +4280,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
             device_id="dev_window",
             location_id="loc_001",
             room_id="room_g",
-            name="거실창문센서",
+            name="Geosil Cangmunsenseo",
             device_type="contact_sensor",
             online=True,
             states={contact.key: contact},
@@ -4490,7 +4555,7 @@ class EntityRegistryMigrationTests(unittest.TestCase):
                 rooms={"room_g": ("loc_001", "Geosil")},
                 devices={
                     "dev_window": self._bridge_device(
-                        "dev_window", "거실 창문센서", room="room_g"
+                        "dev_window", "Geosil Cangmunsenseo", room="room_g"
                     )
                 },
             ),

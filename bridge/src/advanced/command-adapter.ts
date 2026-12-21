@@ -6,6 +6,7 @@ import {
   type CapabilityDefinitionCache
 } from "./capability-cache.js";
 import { advancedEndpoints } from "./endpoints.js";
+import { isDoorCodeCapability } from "./safe-command-policy.js";
 import type { AdvancedCommandBody } from "./types.js";
 import {
   CommandTransportError,
@@ -66,6 +67,8 @@ export class AdvancedCommandAdapter implements CommandTransport {
     const component = resolveIdentifier(request.component, this.options.resolveRawIdentifier);
     const capability = resolveIdentifier(request.capability, this.options.resolveRawIdentifier);
     if (!deviceId || !component || !capability) throw new AdvancedCommandError("unsupported");
+    // A catalog cached by an older Bridge may still list door-code commands.
+    if (isDoorCodeCapability(capability)) throw new AdvancedCommandError("unsupported");
     if (!TOKEN.test(request.command)) throw new AdvancedCommandError("invalid_arguments");
     if (
       request.timeoutMs !== undefined &&

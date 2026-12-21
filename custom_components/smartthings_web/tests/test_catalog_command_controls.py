@@ -65,6 +65,7 @@ def isolated_suite() -> None:
     entity = ModuleType("smartthings_web.entity")
     entity.SmartThingsWebDeviceEntity = DeviceEntity
     entity.suggested_entity_object_id = lambda *_args: "test_refresh"
+    entity.set_initial_entity_id = lambda *_args: None
     sys.modules[entity.__name__] = entity
 
     from smartthings_web.models import (
@@ -214,6 +215,11 @@ def isolated_suite() -> None:
             self.device.commands = tuple(replace(descriptor(command, "identifier_c4a91e"), capability_role="vehicledoorstate")
                                          for command in ("lock", "unlock"))
             self.assertFalse(catalog_commands(self.device, "button") + catalog_commands(self.device, "select"))
+        def test_door_lock_is_never_a_generic_control(self):
+            self.device.commands = tuple(replace(descriptor(command, "identifier_10c4"), capability_role="lock")
+                                         for command in ("lock", "unlock"))
+            for kind in ("button", "select", "number"):
+                self.assertFalse(catalog_commands(self.device, kind), kind)
         def test_native_commands_remain_owned_by_existing_platforms(self):
             self.device.commands = (descriptor("setVolume", "identifier_volume", {"type": "integer", "minimum": 0, "maximum": 100}),)
             self.assertFalse(catalog_commands(self.device, "number"))

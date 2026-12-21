@@ -47,6 +47,18 @@ interface CommandPageLike extends BrowserPageLike, CommandControlSurface {
   waitForTimeout?(timeout: number): Promise<unknown>;
 }
 
+interface NativeDispatchResult {
+  outcome: "sent" | "unavailable" | "failed";
+  /** Closed token such as http_422 or timeout; never page text. */
+  reason?: string;
+}
+
+function nativeDispatchResult(value: unknown): NativeDispatchResult {
+  if (value === "sent" || value === "unavailable") return { outcome: value };
+  const reason = typeof value === "string" ? /^failed:([a-z0-9_]{1,32})$/u.exec(value)?.[1] : undefined;
+  return reason === undefined ? { outcome: "failed" } : { outcome: "failed", reason };
+}
+
 type CommandPageManagerLike = Pick<KeeperPageManager, "openCommandPage"> &
   Partial<Pick<KeeperPageManager, "currentKeeper">>;
 
@@ -307,13 +319,18 @@ export class SmartThingsWebUiCommandExecutor {
       throw new Error("command_browser_unavailable");
     }
     const native = await this.#executeNativeDeviceAction(manager, input);
-    if (native === "sent") {
+    if (native.outcome === "sent") {
       this.#diagnostic("native_command_sent");
       return;
     }
-    if (native === "failed") {
+    if (native.outcome === "failed") {
       this.#diagnostic("native_command_failed");
-      throw new Error("command_execution_failed");
+      // The caller still sees only the safe code; the closed reason token is for
+      // the Bridge log (see nativeFailureCode in advanced-first-executor.ts).
+      throw Object.assign(
+        new Error("command_execution_failed"),
+        native.reason === undefined ? {} : { nativeReason: native.reason }
+      );
     }
     this.#diagnostic("native_command_unavailable");
     throw new Error("command_native_unavailable");
@@ -966,10 +983,10 @@ export class SmartThingsWebUiCommandExecutor {
       optionCommand?: string;
       nativeCommand?: string;
     }
-  ): Promise<"sent" | "unavailable" | "failed"> {
+  ): Promise<NativeDispatchResult> {
     const observedCommand = input.optionCommand ?? input.nativeCommand;
     if (!input.deviceId || !input.controlId || !observedCommand) {
-      return "unavailable";
+      return { outcome: "unavailable" };
     }
     const cached = this.#warmDevicePage;
     const cachedPage =
@@ -983,7 +1000,7 @@ export class SmartThingsWebUiCommandExecutor {
         : undefined;
     const page = cachedPage ?? (manager.currentKeeper?.() as CommandPageLike | undefined);
     if (!page || page.isClosed() || !page.evaluate || !isSmartThingsRuntimePage(page.url())) {
-      return "unavailable";
+      return { outcome: "unavailable" };
     }
     const rawDeviceId = this.#resolveRawDeviceId?.(input.deviceId);
     const rawComponent = this.#resolveNativeIdentifier(input.component);
@@ -993,11 +1010,11 @@ export class SmartThingsWebUiCommandExecutor {
       if (!rawComponent) this.#diagnostic("native_component_identifier_missing");
       if (!rawCapability) this.#diagnostic("native_capability_identifier_missing");
       this.#diagnostic("native_identifier_missing");
-      return "unavailable";
+      return { outcome: "unavailable" };
     }
     try {
       const result = await page.evaluate(
-        async (command): Promise<"sent" | "unavailable" | "failed"> => {
+        async (command): Promise<string> => {
           type WebpackRequire = {
             c?: Record<string, { exports?: unknown }>;
           };
@@ -1051,6 +1068,8 @@ export class SmartThingsWebUiCommandExecutor {
             component: command.component,
             ...(command.arguments.length > 0 ? { arguments: command.arguments } : {})
           };
+          // Only closed reason tokens leave the page, never a message or body.
+          const timedOut = new Error("timeout");
           try {
             const response = await withTimeout(
               Promise.resolve(
@@ -1060,9 +1079,10 @@ export class SmartThingsWebUiCommandExecutor {
               ),
               5_000
             );
-            if (patchFailed(response)) return "failed";
-          } catch {
-            return "failed";
+            const reason = patchFailureReason(response);
+            if (reason) return `failed:${reason}`;
+          } catch (error) {
+            return `failed:${thrownReason(error)}`;
           }
           return "sent";
 
@@ -1099,31 +1119,63 @@ export class SmartThingsWebUiCommandExecutor {
             return typeof value === "object" && value !== null && !Array.isArray(value);
           }
 
-          function patchFailed(response: unknown): boolean {
-            if (!isPageRecord(response)) return false;
+          function patchFailureReason(response: unknown): string | undefined {
+            if (!isPageRecord(response)) return undefined;
             const status = response.status;
-            if (typeof status === "string" && /(?:fail|error|reject|denied)/iu.test(status)) {
-              return true;
-            }
+            const statusWord = typeof status === "string"
+              ? /fail|error|reject|denied/iu.exec(status)?.[0]
+              : undefined;
+            if (statusWord) return `status_${statusWord.toLowerCase()}`;
             const statusCode = response.statusCode ?? response.code;
-            if (typeof statusCode === "number" && statusCode >= 400) return true;
+            if (typeof statusCode === "number" && statusCode >= 400) return httpReason(statusCode);
             const ok = response.ok;
-            if (typeof ok === "boolean" && !ok) return true;
+            if (typeof ok === "boolean" && !ok) return "not_ok";
             const data = isPageRecord(response.data) ? response.data : undefined;
             const results = Array.isArray(data?.results) ? data.results : [];
-            return results.some((result) => {
-              if (!isPageRecord(result)) return false;
+            for (const result of results) {
+              if (!isPageRecord(result)) continue;
               const resultStatus = result.status;
-              return (
-                typeof resultStatus === "string" &&
-                !/^(?:success|accepted|complete|completed)$/iu.test(resultStatus)
-              );
-            });
+              if (
+                typeof resultStatus !== "string" ||
+                /^(?:success|accepted|complete|completed)$/iu.test(resultStatus)
+              ) continue;
+              const word = /fail|reject|unsupported|error|denied|offline/iu.exec(resultStatus)?.[0];
+              return `result_${word ? word.toLowerCase() : "other"}`;
+            }
+            return undefined;
+          }
+
+          function httpReason(code: number): string {
+            return Number.isInteger(code) && code <= 599 ? `http_${code}` : "http_other";
+          }
+
+          function thrownReason(error: unknown): string {
+            if (error === timedOut) return "timeout";
+            try {
+              if (!isPageRecord(error)) return "exception";
+              for (const code of [error.code, error.statusCode, error.status]) {
+                if (typeof code === "number" && code >= 400 && code <= 599) return httpReason(code);
+              }
+              // Error class of the page's own API client, only from this closed list.
+              const known = [
+                "badrequest", "notauthenticated", "forbidden", "notfound", "methodnotallowed",
+                "notacceptable", "timeout", "conflict", "unprocessable", "toomanyrequests",
+                "generalerror", "unavailable", "typeerror"
+              ];
+              for (const name of [error.className, error.name]) {
+                if (typeof name !== "string") continue;
+                const normalized = name.toLowerCase().replace(/[^a-z]/gu, "");
+                if (known.includes(normalized)) return `error_${normalized}`;
+              }
+            } catch {
+              // A hostile getter must not hide that the command failed.
+            }
+            return "exception";
           }
 
           async function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
             return await new Promise<T>((resolve, reject) => {
-              const timeout = setTimeout(() => reject(new Error("timeout")), milliseconds);
+              const timeout = setTimeout(() => reject(timedOut), milliseconds);
               promise.then(
                 (value) => {
                   clearTimeout(timeout);
@@ -1145,12 +1197,13 @@ export class SmartThingsWebUiCommandExecutor {
           arguments: input.arguments
         }
       );
-      if (result === "sent" && cachedPage && cached && this.#warmDevicePage === cached) {
+      const dispatched = nativeDispatchResult(result);
+      if (dispatched.outcome === "sent" && cachedPage && cached && this.#warmDevicePage === cached) {
         cached.lastUsedAt = Date.now();
       }
-      return result;
+      return dispatched;
     } catch {
-      return "failed";
+      return { outcome: "failed", reason: "evaluate_failed" };
     }
   }
 

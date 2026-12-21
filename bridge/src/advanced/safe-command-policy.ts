@@ -15,6 +15,17 @@ const NETWORK_AUDIO_PATTERN = /(?:\bnetwork\b.*\baudio\b|\baudio\b.*\bnetwork\b|
 const TOPOLOGY_PATTERN = /(?:\bgroup\b|\bmaster\b|\bchannel\b|\brole\b|\btopology\b)/u;
 const AUDIO_GROUP_PATTERN = /(?:\baudio\s*group\b|\bset\s*group\s*master\b|\bgroup\s*master\b|\bnetwork\s*channel\s*role\b)/u;
 
+const DOOR_CODE_CAPABILITY_PATTERN = /(?:^|\.)lock(?:codes?|credentials?|users?|schedules?)$/iu;
+
+/**
+ * Door-code management (PINs, fingerprints, lock users and their schedules), in
+ * the standard or any vendor namespace. Takes the raw capability id, never the
+ * published alias: aliases say nothing about what a capability does.
+ */
+export function isDoorCodeCapability(rawCapability: string): boolean {
+  return DOOR_CODE_CAPABILITY_PATTERN.test(rawCapability);
+}
+
 export function safeAdvancedCommandReason(
   descriptor: AdvancedCommandDescriptor
 ): SafeAdvancedCommandReason | undefined {
@@ -22,10 +33,11 @@ export function safeAdvancedCommandReason(
     return "sensitive_argument";
   }
 
-  // The one lock exception: a connected car's own door lock/unlock, matched only
-  // on the bridge-derived capability role and the catalog's own descriptor shape.
-  // Its component and capability names still run through every pattern below.
-  const normalized = isVehicleDoorLockCommand(descriptor)
+  // The only lock exceptions: lock/unlock of the standard door `lock` capability
+  // and of a connected car's own doors, matched only on the bridge-derived
+  // capability role and the catalog's own descriptor shape. Their component and
+  // capability names still run through every pattern below.
+  const normalized = isDoorLockCommand(descriptor)
     ? normalizeTerms([descriptor.component, descriptor.componentRole, descriptor.capability])
     : normalizeDescriptor(descriptor);
   const capabilityRole = [descriptor.componentRole, descriptor.capabilityRole, descriptor.capability]
@@ -48,12 +60,14 @@ export function safeAdvancedCommandReason(
   return undefined;
 }
 
-const VEHICLE_DOOR_LOCK_COMMANDS: ReadonlySet<string> = new Set(["lock", "unlock"]);
+const DOOR_LOCK_ROLES: ReadonlySet<string> = new Set(["lock", "vehicledoorstate"]);
+const DOOR_LOCK_COMMANDS: ReadonlySet<string> = new Set(["lock", "unlock"]);
 
-function isVehicleDoorLockCommand(descriptor: AdvancedCommandDescriptor): boolean {
+function isDoorLockCommand(descriptor: AdvancedCommandDescriptor): boolean {
   return (
-    descriptor.capabilityRole === "vehicledoorstate" &&
-    VEHICLE_DOOR_LOCK_COMMANDS.has(descriptor.command) &&
+    descriptor.capabilityRole !== undefined &&
+    DOOR_LOCK_ROLES.has(descriptor.capabilityRole) &&
+    DOOR_LOCK_COMMANDS.has(descriptor.command) &&
     descriptor.arguments.length === 0 &&
     descriptor.transport === "advanced" &&
     descriptor.confirmation === "accepted_receipt" &&

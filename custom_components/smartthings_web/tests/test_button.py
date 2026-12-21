@@ -64,6 +64,9 @@ class SmartThingsWebDeviceEntity:
 
 entity_module.SmartThingsWebDeviceEntity = SmartThingsWebDeviceEntity  # type: ignore[attr-defined]
 entity_module.device_info_for = lambda *_args, **_kwargs: {}  # type: ignore[attr-defined]
+entity_module.set_initial_entity_id = (  # type: ignore[attr-defined]
+    lambda entity, object_id, *_args: setattr(entity, "entity_id", f"button.{object_id}")
+)
 entity_module.suggested_entity_object_id = (  # type: ignore[attr-defined]
     lambda _runtime, _device, entity_name=None: f"window_sensor_{entity_name}"
 )

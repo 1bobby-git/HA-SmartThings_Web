@@ -4799,6 +4799,40 @@ describe("connected vehicle commands", () => {
     store.close();
   });
 
+  test.each(["lock", "unlock"])("dispatches a published door lock %s once as receipt-only", async (command) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_9b3c4d", command, {
+      capabilityRole: "lock", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction, resync } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_9b3c4d", command, arguments: [], confirm: false,
+      clientRequestId: `request_door_lock_${command}`, requireAdvanced: true
+    })).resolves.toMatchObject({ status: "accepted_unconfirmed", confirmation: "accepted_receipt" });
+    expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      command, capability: "identifier_9b3c4d", arguments: [], requireAdvanced: true
+    }));
+    expect(resync).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  test.each([
+    ["an argument", "unlock", ["1234"], "invalid_arguments"],
+    ["unlatch", "unlatch", [], "unsupported_command"]
+  ] as Array<[string, string, string[], string]>)("refuses a door lock request with %s before dispatch", async (_name, command, args, code) => {
+    const store = readyDeviceStore();
+    observeAdvancedCatalog(store, [advancedCommand("identifier_9b3c4d", command, {
+      capabilityRole: "lock", confirmation: "accepted_receipt"
+    })]);
+    const { service, executeDeviceAction } = vehicleService(store);
+    await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+      capability: "identifier_9b3c4d", command, arguments: args, confirm: false,
+      clientRequestId: "request_door_lock_refused", requireAdvanced: true
+    })).rejects.toMatchObject({ code });
+    expect(executeDeviceAction).not.toHaveBeenCalled();
+    store.close();
+  });
+
   test("an omitted vehicle door command stays blocked", async () => {
     const store = readyDeviceStore();
     store.observeAdvancedCommandCatalog("dev_001", [], [
@@ -4903,6 +4937,78 @@ describe("air conditioner catalog commands", () => {
         command: "setAirConditionerMode", arguments: ["auto"], clientRequestId: "request_ac_same",
         requireAdvanced: true, confirm: true });
       expect(result.status).toBe("already_confirmed");
+      expect(executeDeviceAction).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe("thermostat catalog commands", () => {
+  // Heating-only thermostat (thermostatMode heat, supported off/heat).
+  const timestamp = "2026-12-20T00:00:00.000Z";
+  const thermostat = () => ({ items: [{
+    deviceId: "dev_001", locationId: "loc_001", label: "Floor heating", type: "ZIGBEE",
+    status: { components: { main: {
+      identifier_thermostat_mode: {
+        thermostatMode: { value: "heat", timestamp },
+        supportedThermostatModes: { value: ["off", "heat"], timestamp }
+      },
+      identifier_heating: { heatingSetpoint: { value: 23, unit: "C", timestamp } }
+    } } }
+  }] });
+  const catalog = () => [
+    advancedCommand("identifier_thermostat_mode", "setThermostatMode", { arguments: [{ name: "mode",
+      required: true, sensitive: false, schema: { type: "string" as const,
+        enum: ["auto", "cool", "eco", "emergency heat", "heat", "off", "rush hour"] } }] }),
+    advancedCommand("identifier_thermostat_mode", "off"),
+    advancedCommand("identifier_heating", "setHeatingSetpoint", { arguments: [{ name: "setpoint",
+      required: true, sensitive: false, schema: { type: "number" as const, minimum: -460, maximum: 10000 } }] })
+  ];
+
+  test.each([
+    ["identifier_thermostat_mode", "thermostatMode", "setThermostatMode", "off"],
+    ["identifier_heating", "heatingSetpoint", "setHeatingSetpoint", 24.5]
+  ] as Array<[string, string, string, string | number]>)(
+    "confirms %s %s through the exact Advanced descriptor",
+    async (capability, attribute, command, value) => {
+      const store = readyDeviceStore();
+      try {
+        store.observeAdvancedDeviceSnapshot(thermostat());
+        observeAdvancedCatalog(store, catalog());
+        const executeDeviceAction = vi.fn(async () => {
+          store.observe(received(deviceEventFrame(value, "2026-12-20T00:01:00.000Z",
+            attribute, "dev_001", capability)));
+          return { state: "ACCEPTED" as const, transport: "advanced" as const, acceptedAtMs: Date.now() };
+        });
+        const service = new SafeCommandService({ devices: store, status: connectedStatus(),
+          executor: { executeDeviceAction }, timeoutMs: 200, resync: vi.fn(async () => undefined) });
+        const result = await service.execute({ targetType: "device", targetId: "dev_001",
+          component: "main", capability, attribute, command, arguments: [value],
+          clientRequestId: `request_thermostat_${command}`, requireAdvanced: true, confirm: true });
+        expect(result.status).toBe("confirmed");
+        expect(executeDeviceAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          deviceId: "dev_001", component: "main", capability, command, arguments: [value],
+          requireAdvanced: true
+        }));
+      } finally {
+        store.close();
+      }
+    }
+  );
+
+  test("rejects a mode outside the definition before dispatch", async () => {
+    const store = readyDeviceStore();
+    try {
+      store.observeAdvancedDeviceSnapshot(thermostat());
+      observeAdvancedCatalog(store, catalog());
+      const executeDeviceAction = vi.fn(async () => undefined);
+      const service = new SafeCommandService({ devices: store, status: connectedStatus(),
+        executor: { executeDeviceAction }, timeoutMs: 50, resync: vi.fn(async () => undefined) });
+      await expect(service.execute({ targetType: "device", targetId: "dev_001", component: "main",
+        capability: "identifier_thermostat_mode", attribute: "thermostatMode", command: "setThermostatMode",
+        arguments: ["boost"], clientRequestId: "request_thermostat_bad", requireAdvanced: true, confirm: true
+      })).rejects.toMatchObject({ code: "invalid_arguments" });
       expect(executeDeviceAction).not.toHaveBeenCalled();
     } finally {
       store.close();

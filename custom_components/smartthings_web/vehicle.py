@@ -2,8 +2,8 @@
 
 Built from the capability definitions and presentations that the Advanced web
 publishes; no connected vehicle was available, so live receipts, units and
-manufacturer support are not verified. Door lock/unlock is offered only for the
-vehicleDoorState capability; every other lock stays blocked by the Bridge.
+manufacturer support are not verified. Door lock/unlock here is offered only for
+the vehicleDoorState capability; lock.py handles the standard door lock.
 """
 
 from __future__ import annotations

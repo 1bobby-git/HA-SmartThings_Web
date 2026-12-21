@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -39,6 +40,13 @@ from .models import (
     web_state_label,
 )
 from .vehicle import VehicleSensor, vehicle_sensor_for_state, vehicle_state_hidden_from_sensor
+
+
+# Home Assistant adds a list of new entities without a break, one event each, while
+# every open dashboard can only queue 4096 of them. Large homes have more sensors
+# than that, so the first list goes out in parts with a moment to send them.
+_INITIAL_ADD_BATCH_SIZE = 128
+_INITIAL_ADD_BATCH_PAUSE = 0.02
 
 
 @dataclass(frozen=True)
@@ -218,8 +226,8 @@ async def async_setup_entry(
     known: set[str] = set()
     migrated_names: dict[str, str] = {}
 
-    def discover() -> None:
-        entities = []
+    def discover() -> list[SensorEntity]:
+        entities: list[SensorEntity] = []
         for device in runtime.inventory.devices.values():
             if device.location_id != runtime.location_id:
                 continue
@@ -280,11 +288,20 @@ async def async_setup_entry(
             if hub_info(device) is not None and f"{device.device_id}_hub_firmware" not in known:
                 known.add(f"{device.device_id}_hub_firmware")
                 entities.append(SmartThingsWebHubFirmwareSensor(runtime, device))
-        if entities:
+        return entities
+
+    def discover_and_add() -> None:
+        if entities := discover():
             async_add_entities(entities)
 
-    discover()
-    entry.async_on_unload(runtime.subscribe(discover))
+    initial = discover()
+    # Subscribe before the first pause: everything in the first list is already
+    # known, so an update in between adds only what is really new.
+    entry.async_on_unload(runtime.subscribe(discover_and_add))
+    for start in range(0, len(initial), _INITIAL_ADD_BATCH_SIZE):
+        if start:
+            await asyncio.sleep(_INITIAL_ADD_BATCH_PAUSE)
+        async_add_entities(initial[start : start + _INITIAL_ADD_BATCH_SIZE])
 
 
 class SmartThingsWebSensor(SmartThingsWebEntity, SensorEntity):

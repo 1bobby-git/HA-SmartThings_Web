@@ -157,6 +157,7 @@
       "carbon_monoxide": { "name": "일산화탄소" }
     },
     "lock": {
+      "door_lock": { "name": "잠금" },
       "vehicle_door_lock": { "name": "도어 잠금" }
     },
     "switch": {

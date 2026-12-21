@@ -1,4 +1,4 @@
-"""Connected-vehicle door lock entity (vehicleDoorState lock/unlock)."""
+"""Door lock entities: the SmartThings lock capability and a vehicle's doors."""
 
 from __future__ import annotations
 
@@ -75,12 +75,18 @@ sys.modules.pop("smartthings_web.lock", None)
 from smartthings_web.models import (  # noqa: E402
     BridgeCommandArgument,
     BridgeCommandDescriptor,
+    BridgeCommandOmission,
     BridgeDevice,
     BridgeInventory,
     BridgeState,
     SmartThingsWebRuntime,
 )
-from smartthings_web.lock import SmartThingsWebVehicleLock, async_setup_entry  # noqa: E402
+from smartthings_web.lock import (  # noqa: E402
+    BridgeClientError,
+    SmartThingsWebDoorLock,
+    SmartThingsWebVehicleLock,
+    async_setup_entry,
+)
 
 if _previous_entity_module is not None:
     sys.modules["smartthings_web.entity"] = _previous_entity_module
@@ -159,6 +165,142 @@ class SmartThingsWebVehicleLockTests(unittest.IsolatedAsyncioTestCase):
         runtime_device = _car("locked", _command("lock"), _command("unlock"))
         added = await self._setup(runtime_device, client)
         added[0].runtime.inventory.devices["dev_car"] = _car("locked", _command("lock"))
+        self.assertIs(added[0].available, False)
+        with self.assertRaises(HomeAssistantError):
+            await added[0].async_unlock()
+        client.async_execute_command.assert_not_awaited()
+
+
+def _door_command(command: str, **changes: object) -> BridgeCommandDescriptor:
+    values: dict[str, object] = {
+        "component": "identifier_main", "capability": "identifier_lock", "capability_version": 1,
+        "command": command, "arguments": (), "transport": "advanced",
+        "confirmation": "accepted_receipt", "label": command, "label_source": "capability",
+        "component_role": "main", "capability_role": "lock",
+    }
+    return BridgeCommandDescriptor(**(values | changes))
+
+
+def _door(
+    value: object,
+    *commands: BridgeCommandDescriptor,
+    supported: object = None,
+    omissions: tuple[BridgeCommandOmission, ...] = (),
+) -> BridgeDevice:
+    """A Samsung SHP-DR900 style Zigbee lock: the Bridge gives states no lock role."""
+    updated = "2026-12-20T00:00:00Z"
+    states = [
+        BridgeState("identifier_main", "identifier_lock", "lock", value, None, updated, "main"),
+        BridgeState("identifier_main", "identifier_battery", "battery", 90, "%", updated, "main"),
+    ]
+    if supported is not None:
+        states.append(BridgeState("identifier_main", "identifier_lock", "supportedLockCommands",
+                                  supported, None, updated, "main"))
+    return BridgeDevice("dev_door", "loc_001", "room_001", "현관 도어락", None, True,
+                        states={state.key: state for state in states}, commands=commands,
+                        command_omissions=omissions)
+
+
+class SmartThingsWebDoorLockTests(unittest.IsolatedAsyncioTestCase):
+    """Zigbee door locks get a control beside their existing state sensor (#127)."""
+
+    _setup = SmartThingsWebVehicleLockTests._setup
+
+    async def test_one_lock_beside_the_lock_state(self) -> None:
+        added = await self._setup(_door("locked", _door_command("lock"), _door_command("unlock")))
+
+        self.assertEqual([type(item) for item in added], [SmartThingsWebDoorLock])
+        self.assertEqual(added[0]._attr_unique_id, "dev_door_identifier_main_identifier_lock_lock")
+        self.assertEqual(added[0]._attr_translation_key, "door_lock")
+        self.assertIs(added[0].available, True)
+
+    async def test_only_a_fully_locked_report_reads_as_locked(self) -> None:
+        for value, expected in (
+            ("locked", True), ("unlocked", False), ("unlocked with timeout", False),
+            ("not fully locked", False), ("unknown", None), (None, None), (1, None),
+        ):
+            with self.subTest(value=value):
+                added = await self._setup(_door(value, _door_command("unlock")))
+                self.assertIs(added[0].is_locked, expected)
+                self.assertEqual(added[0].extra_state_attributes, {"smartthings_raw_value": value})
+
+    async def test_commands_are_receipt_only_and_never_fake_the_state(self) -> None:
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        added = await self._setup(
+            _door("locked", _door_command("lock"), _door_command("unlock")), client)
+        await added[0].async_unlock()
+        await added[0].async_lock()
+
+        self.assertEqual([call.kwargs for call in client.async_execute_command.await_args_list], [
+            {
+                "target_type": "device", "target_id": "dev_door", "component": "identifier_main",
+                "capability": "identifier_lock", "command": command, "arguments": [],
+                "require_advanced": True, "confirm": False,
+            }
+            for command in ("unlock", "lock")
+        ])
+        self.assertIs(added[0].is_locked, True)
+
+    async def test_unlock_only_lock_still_gets_an_entity_but_refuses_lock(self) -> None:
+        for device in (
+            _door("locked", _door_command("unlock")),
+            _door("locked", _door_command("lock"), _door_command("unlock"), supported=["unlock"]),
+        ):
+            client = SimpleNamespace(async_execute_command=AsyncMock())
+            added = await self._setup(device, client)
+            self.assertIs(added[0].available, True)
+            with self.assertRaises(HomeAssistantError):
+                await added[0].async_lock()
+            client.async_execute_command.assert_not_awaited()
+            await added[0].async_unlock()
+            client.async_execute_command.assert_awaited_once()
+
+    async def test_empty_supported_commands_mean_unknown_not_unsupported(self) -> None:
+        added = await self._setup(_door("locked", _door_command("lock"), supported=[]))
+        self.assertEqual(len(added), 1)
+
+    async def test_no_lock_without_an_exact_standard_lock_command(self) -> None:
+        code = BridgeCommandArgument("code", True, False, {"type": "string"})
+        cases = {
+            "blocked by an older Bridge": _door("locked"),
+            "no role": _door("locked", _door_command("unlock", capability_role=None)),
+            "vehicle role": _door("locked", _door_command("unlock", capability_role="vehicledoorstate")),
+            "other capability": _door("locked", _door_command("unlock", capability="identifier_codes")),
+            "other component": _door("locked", _door_command("unlock", component="identifier_sub")),
+            "asks for a code": _door("locked", _door_command("unlock", arguments=(code,))),
+            "state confirmation": _door("locked", _door_command("unlock", confirmation="state")),
+            "duplicated": _door("locked", _door_command("unlock"), _door_command("unlock")),
+            "omitted": _door("locked", _door_command("unlock"), omissions=(
+                BridgeCommandOmission("identifier_main", "identifier_lock", None, "dangerous_command"),)),
+            "unlatch only": _door("locked", _door_command("unlatch")),
+            "code management": _door("locked", _door_command("setCode"), _door_command("deleteCode")),
+        }
+        for label, device in cases.items():
+            with self.subTest(label):
+                self.assertEqual(await self._setup(device), [])
+
+    async def test_garage_doors_and_valves_are_not_locks(self) -> None:
+        for attribute, commands in (("door", ("open", "close")), ("valve", ("open", "close"))):
+            device = _door("locked", *(_door_command(command) for command in commands))
+            state = BridgeState("identifier_main", "identifier_lock", attribute, "closed", None,
+                                "2026-12-20T00:00:00Z", "main")
+            device.states = {state.key: state}
+            self.assertEqual(await self._setup(device), [], attribute)
+
+    async def test_bridge_refusal_and_read_only_mode_become_readable_errors(self) -> None:
+        for code in ("unsupported_command", "smartthings_web_read_only"):
+            client = SimpleNamespace(
+                async_execute_command=AsyncMock(side_effect=BridgeClientError(code)))
+            added = await self._setup(_door("locked", _door_command("unlock")), client)
+            self.assertIs(added[0].is_locked, True)
+            with self.assertRaises(HomeAssistantError):
+                await added[0].async_unlock()
+
+    async def test_a_withdrawn_command_makes_the_lock_unavailable(self) -> None:
+        client = SimpleNamespace(async_execute_command=AsyncMock())
+        added = await self._setup(_door("locked", _door_command("unlock")), client)
+        added[0].runtime.inventory.devices["dev_door"] = _door("locked")
+
         self.assertIs(added[0].available, False)
         with self.assertRaises(HomeAssistantError):
             await added[0].async_unlock()

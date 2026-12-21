@@ -3652,6 +3652,43 @@ describe("DeviceStore", () => {
     }
   });
 
+  test("persists the door lock command role across restart", () => {
+    const root = mkdtempSync(join(tmpdir(), "stw-device-store-lock-"));
+    try {
+      const sqlitePath = join(root, "bridge.sqlite");
+      const first = new DeviceStore({ sqlitePath });
+      observeSnapshotState(first, {
+        componentId: "identifier_component_main",
+        capabilityId: "identifier_9b3c4d",
+        attributeName: "lock",
+        value: "locked",
+        timestamp: "2026-12-20T00:00:00.000Z"
+      });
+      first.observeAdvancedCommandCatalog("dev_001", ["lock", "unlock"].map((command) => ({
+        ...advancedDescriptor("identifier_component_main", "identifier_9b3c4d", command, command, []),
+        confirmation: "accepted_receipt" as const,
+        capabilityRole: "lock" as const
+      })), []);
+      first.close();
+
+      const restored = new DeviceStore({ sqlitePath });
+      const device = restored.snapshot().devices[0];
+      expect((device?.advancedCommands ?? []).map((command) =>
+        `${command.capabilityRole}:${command.command}:${command.confirmation}`)).toEqual([
+        "lock:lock:accepted_receipt", "lock:unlock:accepted_receipt"
+      ]);
+      // The role belongs to the commands only: the state keeps its old naming inputs.
+      expect(device?.states.find((state) => state.attribute === "lock")).not.toHaveProperty("capabilityRole");
+      restored.close();
+    } finally {
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch {
+        // Windows may release node:sqlite file handles after the assertion completes.
+      }
+    }
+  });
+
   test("rejects malformed persisted Advanced catalog data without losing old inventories", () => {
     const root = mkdtempSync(join(tmpdir(), "stw-device-store-catalog-bad-"));
     try {

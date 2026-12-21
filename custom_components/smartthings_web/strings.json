@@ -157,6 +157,7 @@
       "carbon_monoxide": { "name": "Carbon monoxide" }
     },
     "lock": {
+      "door_lock": { "name": "Lock" },
       "vehicle_door_lock": { "name": "Door lock" }
     },
     "switch": {

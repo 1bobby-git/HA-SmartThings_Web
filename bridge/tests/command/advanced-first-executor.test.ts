@@ -35,6 +35,46 @@ function legacy(): LegacyWebCommandExecutor {
 }
 
 describe("AdvancedFirstCommandExecutor", () => {
+  test.each([
+    ["http_422", "native_http_422"],
+    ["timeout", "native_timeout"],
+    [undefined, "command_execution_failed"],
+    ["HTTP 422 for dev_001", "command_execution_failed"],
+    ["a".repeat(33), "command_execution_failed"],
+    [422, "command_execution_failed"]
+  ])("logs the native reason %s as %s without changing the error", async (nativeReason, code) => {
+    const diagnostics: unknown[] = [];
+    const failure = Object.assign(new Error("command_execution_failed"), { nativeReason });
+    for (const fallback of [
+      { ...legacy(), executeLocationNative: vi.fn(async () => { throw failure; }), executeDomFallback: vi.fn(async () => undefined) },
+      { ...legacy(), executeDeviceAction: vi.fn(async () => { throw failure; }) }
+    ]) {
+      const executor = new AdvancedFirstCommandExecutor(
+        advanced(async () => { throw new Error("must not run"); }),
+        fallback,
+        { onDiagnostic: (event) => diagnostics.push(event) }
+      );
+      await expect(executor.executeDeviceAction(action)).rejects.toThrowError(/^command_execution_failed$/u);
+      expect(diagnostics.splice(0)).toEqual([
+        { transport: "location_native", stage: "dispatch", outcome: "attempt" },
+        { transport: "location_native", stage: "dispatch", outcome: "failed", code }
+      ]);
+    }
+  });
+
+  test("never relabels another command code with a native reason", async () => {
+    const diagnostics: Array<{ code?: string }> = [];
+    const executor = new AdvancedFirstCommandExecutor(
+      advanced(async () => { throw new Error("must not run"); }),
+      { ...legacy(), executeDeviceAction: vi.fn(async () => {
+        throw Object.assign(new Error("command_browser_unavailable"), { nativeReason: "http_500" });
+      }) },
+      { onDiagnostic: (event) => diagnostics.push(event) }
+    );
+    await expect(executor.executeDeviceAction(action)).rejects.toThrowError("command_browser_unavailable");
+    expect(diagnostics.at(-1)?.code).toBe("command_browser_unavailable");
+  });
+
   test("delegates component transactions only to Advanced", async () => {
     const fallback = legacy();
     const advancedTransport = advanced(async () => ({

@@ -2,6 +2,7 @@ import type { AdvancedCapabilityArgumentDefinition } from "./types.js";
 
 export const ADVANCED_COMMAND_CAPABILITY_ROLES = [
   "audionotification",
+  "lock",
   "speechsynthesis",
   "vehiclebattery",
   "vehicledoorstate",
@@ -15,6 +16,19 @@ const COMMAND_CAPABILITY_ROLE_SET: ReadonlySet<string> = new Set(ADVANCED_COMMAN
 
 export function isAdvancedCommandCapabilityRole(value: unknown): value is AdvancedCommandCapabilityRole {
   return typeof value === "string" && COMMAND_CAPABILITY_ROLE_SET.has(value);
+}
+
+/**
+ * Role published with one catalog binding. The standard door `lock` capability is
+ * matched on its exact raw id and gets its role only here: a semantic identifier
+ * role would also land on every lock state and rename existing entities.
+ */
+export function commandCapabilityRole(
+  rawCapability: string,
+  semanticRole: string | undefined
+): AdvancedCommandCapabilityRole | undefined {
+  if (rawCapability === "lock") return "lock";
+  return isAdvancedCommandCapabilityRole(semanticRole) ? semanticRole : undefined;
 }
 
 export interface AdvancedCommandDescriptor {

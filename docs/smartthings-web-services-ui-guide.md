@@ -167,7 +167,8 @@ data: {}
 
 다음 command 계열은 catalog에 보여도 실행 대상에서 제외되거나 실패합니다.
 
-- door lock, garage, valve, security, alarm, siren처럼 안전 위험이 있는 command
+- garage, valve, security, alarm, siren처럼 안전 위험이 있는 command. 표준 `lock` 기능과 차량 문의 인자 없는 `lock`/`unlock`만 예외이며, 비밀번호 확인 없이 실행됩니다.
+- 도어락 비밀번호 관리, `unlatch`, `unlockWithTimeout`
 - PIN, token, secret 등 민감 인자를 요구하는 command
 - raw UUID, cookie, CSRF, session 값을 노출하는 schema
 - `pattern`, `items`, `properties` 같은 복잡한 raw JSON schema

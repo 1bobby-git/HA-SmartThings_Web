@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +127,8 @@ from smartthings_web.sensor import (  # noqa: E402
     SmartThingsWebSensor,
     async_setup_entry,
 )
+
+sensor_platform = sys.modules["smartthings_web.sensor"]
 
 
 class SmartThingsWebSensorTests(unittest.TestCase):
@@ -407,6 +410,57 @@ class SmartThingsWebSensorSetupTests(unittest.IsolatedAsyncioTestCase):
             [getattr(entity, "_attr_name", None) for entity in added],
             ["작동 상태", "작동 상태"],
         )
+
+    async def test_door_lock_keeps_its_existing_state_sensor(self) -> None:
+        state = BridgeState("identifier_main", "identifier_lock", "lock", "locked", None,
+                            "2026-12-20T00:00:00Z", "main")
+        device = BridgeDevice("dev_door", "loc_001", None, "현관 도어락", None, True,
+                              states={state.key: state})
+        inventory = BridgeInventory(1, True, "1.8.93", "7:test", {"loc_001": "Home"}, {},
+                                    {device.device_id: device})
+        entry = SimpleNamespace(
+            runtime_data=SmartThingsWebRuntime(object(), "loc_001", inventory),
+            async_on_unload=lambda _callback: None,
+        )
+        added: list[SmartThingsWebSensor] = []
+
+        await async_setup_entry(object(), entry, added.extend)
+
+        self.assertEqual([entity.state_key for entity in added], [state.key])
+        self.assertEqual(added[0].native_value, "locked")
+
+    async def test_large_homes_add_sensors_in_parts_and_none_twice(self) -> None:
+        """One uninterrupted burst overflows the queue of every open dashboard."""
+
+        def temperature(index: int) -> BridgeDevice:
+            state = BridgeState("main", "temperatureMeasurement", "temperature", 21, "C",
+                                "2026-12-20T00:00:00Z")
+            return BridgeDevice(f"dev_{index}", "loc_001", None, f"Sensor {index}", None, True,
+                                states={state.key: state})
+
+        size = sensor_platform._INITIAL_ADD_BATCH_SIZE
+        devices = {f"dev_{index}": temperature(index) for index in range(size * 2 + 1)}
+        runtime = SmartThingsWebRuntime(
+            object(), "loc_001",
+            BridgeInventory(1, True, "1.8.94", "7:test", {"loc_001": "Home"}, {}, devices),
+        )
+        entry = SimpleNamespace(runtime_data=runtime, async_on_unload=lambda _callback: None)
+        added: list[list[SmartThingsWebSensor]] = []
+
+        async def device_found_during_the_pause(_seconds: float) -> None:
+            if "dev_new" not in runtime.inventory.devices:
+                new = temperature(0)
+                new.device_id = "dev_new"
+                runtime.inventory.devices["dev_new"] = new
+                for listener in tuple(runtime.listeners):
+                    listener()
+
+        with patch.object(sensor_platform.asyncio, "sleep", device_found_during_the_pause):
+            await async_setup_entry(object(), entry, lambda new: added.append(list(new)))
+
+        self.assertEqual([len(part) for part in added], [size, 1, size, 1])
+        device_ids = [entity.device_id for part in added for entity in part]
+        self.assertEqual(sorted(device_ids), sorted(runtime.inventory.devices))
 
     async def test_camera_image_url_state_does_not_create_regular_sensor(self) -> None:
         image = BridgeState(

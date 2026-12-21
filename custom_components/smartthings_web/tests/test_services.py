@@ -860,7 +860,9 @@ class SmartThingsWebServiceAuditTests(unittest.IsolatedAsyncioTestCase):
                             capability_role="speechsynthesis", command="speak",
                             arguments=(_phrase_argument(),))
         switch_on = _descriptor(component="identifier_c1", capability="identifier_w1", command="on")
-        device = SimpleNamespace(commands=(speak, switch_on))
+        unlock = _descriptor(component="identifier_c1", capability="identifier_l1",
+                             capability_role="lock", command="unlock")
+        device = SimpleNamespace(commands=(speak, switch_on, unlock))
         client = SimpleNamespace(async_execute_command=AsyncMock())
         hass = self._hass(device, client)
 
@@ -868,6 +870,7 @@ class SmartThingsWebServiceAuditTests(unittest.IsolatedAsyncioTestCase):
             ("speechSynthesis", "speak", ["안녕"], "identifier_s1"),
             ("switch", "on", [], "identifier_w1"),
             ("identifier_w1", "on", [], "identifier_w1"),
+            ("lock", "unlock", [], "identifier_l1"),
         ):
             client.async_execute_command.reset_mock()
             data = EXECUTE_COMMAND_SCHEMA({"device_id": "dev_001", "capability": capability,

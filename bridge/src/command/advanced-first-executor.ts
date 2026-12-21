@@ -210,7 +210,7 @@ export class AdvancedFirstCommandExecutor implements SafeCommandExecutor {
           transport: "location_native",
           stage: "dispatch",
           outcome: "failed",
-          code: safeCommandCode(error)
+          code: nativeFailureCode(error)
         });
         if (!(error instanceof Error) || error.message !== "command_native_unavailable") {
           throw error;
@@ -274,7 +274,7 @@ export class AdvancedFirstCommandExecutor implements SafeCommandExecutor {
         transport: "location_native",
         stage: "dispatch",
         outcome: "failed",
-        code: safeCommandCode(error)
+        code: nativeFailureCode(error)
       });
       throw error;
     }
@@ -315,6 +315,15 @@ function advancedFailureCode(error: unknown): string {
     return `advanced_${error.message}`;
   }
   return safeCommandCode(error);
+}
+
+/** Same for the page's own device service: log why it refused the command. Only a
+ * closed token attached by the command page is used, never an error message. */
+function nativeFailureCode(error: unknown): string {
+  const code = safeCommandCode(error);
+  if (code !== "command_execution_failed" || !(error instanceof Error)) return code;
+  const reason = (error as Error & { nativeReason?: unknown }).nativeReason;
+  return typeof reason === "string" && /^[a-z0-9_]{1,32}$/u.test(reason) ? `native_${reason}` : code;
 }
 
 function safeCommandCode(error: unknown): string {

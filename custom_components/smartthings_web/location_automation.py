@@ -89,7 +89,6 @@ def _rules_device_info(runtime: SmartThingsWebRuntime) -> dict[str, Any]:
         "identifiers": {(DOMAIN, f"{runtime.location_id}_rules")},
         "name": f"{location_name(runtime.inventory, runtime.location_id)} Automations",
         "manufacturer": "SmartThings",
-        "via_device": (DOMAIN, runtime.location_id),
     }
 
 

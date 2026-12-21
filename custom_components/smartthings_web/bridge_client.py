@@ -82,6 +82,7 @@ _COMMAND_OMISSION_REASONS = {
 }
 _SAFE_COMMAND_CAPABILITY_ROLES = {
     "audionotification",
+    "lock",
     "speechsynthesis",
     "vehiclebattery",
     "vehicledoorstate",

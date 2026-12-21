@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform
@@ -16,7 +16,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.util import slugify
+from homeassistant.helpers.storage import Store
 
 from .bridge_client import (
     BridgeAuthError,
@@ -38,7 +38,8 @@ from .const import (
     REPAIR_SAMSUNG_LOGIN_REQUIRED,
 )
 from .command_controls import catalog_commands, command_suffix
-from .entity import device_info_for
+from .entity import device_registry_fields
+from .entity_id_ownership import EntityIdOwnership, EntityIdRecord
 from .models import (
     BridgeInventory,
     FIRMWARE_ATTRIBUTES,
@@ -77,6 +78,7 @@ from .room_assignment import (
     sync_device_area,
 )
 from .naming import (
+    cached_slugify as slugify,
     canonical_entity_object_id,
     canonical_primary_control_object_id,
     state_object_id_name,
@@ -86,6 +88,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _EVENT_RECONNECT_MIN_DELAY = 1.0
 _EVENT_RECONNECT_MAX_DELAY = 60.0
+_ENTITY_ID_STORE_VERSION = 1
+_ENTITY_ID_STORE_DELAY = 10
 
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
@@ -217,8 +221,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntr
         listener_coalesce_ms=50,
     )
     entry.runtime_data = runtime
+    runtime.entity_id_store = _entity_id_store(hass, entry)
+    runtime.entity_id_record = await _async_load_entity_id_record(runtime.entity_id_store)
     await async_setup_services(hass)
-    _migrate_entity_registry(hass, entry, inventory)
+    _migrate_entity_registry(hass, entry, inventory, before_platforms=True)
     registered_metadata: dict[str, tuple[object, ...]] = {}
 
     def register_devices() -> None:
@@ -231,13 +237,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntr
                 continue
             room = runtime.inventory.rooms.get(device.room_id) if device.room_id else None
             display_name = room_free_display_name(runtime, device)
-            device_info = device_info_for(device, display_name=display_name)
+            fields = device_registry_fields(device, display_name=display_name)
             metadata = (
                 display_name,
-                device_info.get("manufacturer"),
-                device_info.get("model"),
-                device_info.get("hw_version"),
-                device_info.get("sw_version"),
+                fields.get("manufacturer"),
+                fields.get("model"),
+                fields.get("hw_version"),
+                fields.get("sw_version"),
                 room[1] if room and room[0] == location_id else None,
                 device.room_id,
                 device.room_source,
@@ -257,7 +263,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntr
             registry_entry = registry.async_get_or_create(
                 config_entry_id=entry.entry_id,
                 suggested_area=area.name if area else None,
-                **device_info,
+                **fields,
             )
             sync_device_area(
                 registry, registry_entry.id, entry.entry_id, area.id if area else None,
@@ -287,13 +293,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntr
 
 async def async_unload_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntry) -> bool:
     """Unload a SmartThings Web config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    runtime = getattr(entry, "runtime_data", None)
+    record = getattr(runtime, "entity_id_record", None)
+    if unloaded and record is not None:
+        # A reload reads the file right away, so never leave a delayed write behind.
+        await runtime.entity_id_store.async_save(record.as_dict())
+    return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SmartThingsWebConfigEntry) -> None:
     """Drop this entry's repairs; deleting the entry is what they ask for."""
     for translation_key in (REPAIR_LOCATION_NOT_FOUND, REPAIR_SAMSUNG_LOGIN_REQUIRED):
         ir.async_delete_issue(hass, DOMAIN, f"{entry.entry_id}_{translation_key}")
+    await _entity_id_store(hass, entry).async_remove()
+
+
+def _entity_id_store(hass: HomeAssistant, entry: SmartThingsWebConfigEntry) -> Store:
+    """Return the storage file with the entity IDs this entry generated."""
+    return Store(hass, _ENTITY_ID_STORE_VERSION, f"{DOMAIN}.entity_ids.{entry.entry_id}")
+
+
+async def _async_load_entity_id_record(store: Store) -> EntityIdRecord:
+    """Load which entity IDs this integration generated in earlier runs."""
+    record: EntityIdRecord
+
+    def save_later() -> None:
+        store.async_delay_save(record.as_dict, _ENTITY_ID_STORE_DELAY)
+
+    record = EntityIdRecord(await store.async_load(), save_later)
+    return record
 
 
 def _subscribe_entity_registry_migration(
@@ -555,6 +584,7 @@ def _migrate_entity_registry(
     inventory: BridgeInventory,
     *,
     allow_removal: bool = True,
+    before_platforms: bool = False,
 ) -> None:
     """Repair only this integration's old unique IDs and binary switch artifacts.
 
@@ -562,6 +592,9 @@ def _migrate_entity_registry(
     setup: a periodic Bridge resync can publish a partial inventory for a few
     seconds, and the platforms never re-add an entity they already created in
     this run, so a removal then would last until the next start.
+
+    An entity ID is renamed only where ``EntityIdOwnership`` confirms that this
+    integration generated it; one that the user chose is never touched.
     """
     registry = er.async_get(hass)
     registry_entries = list(er.async_entries_for_config_entry(registry, entry.entry_id))
@@ -586,6 +619,7 @@ def _migrate_entity_registry(
     current_media_ids: set[str] = set()
     current_device_ids: set[str] = set()
     active_number_ids: set[str] = set()
+    owner_device_cache: dict[str, object | None] = {}
     for device in inventory.devices.values():
         if device.location_id != entry.data[CONF_LOCATION_ID]:
             continue
@@ -641,6 +675,7 @@ def _migrate_entity_registry(
             current_media_ids.add(device.device_id)
         for state in device.states.values():
             new_unique_id = entity_unique_id(device.device_id, state)
+            owner_device_cache.setdefault(new_unique_id, device)
             old_unique_id = f"{new_unique_id}_{state.attribute}"
             old_to_new[old_unique_id] = new_unique_id
             if state.attribute == "switch":
@@ -705,6 +740,18 @@ def _migrate_entity_registry(
             for slug in slugs
         ]
         room_slug_prefixes.extend(uuid_prefix_pairs)
+    room_slugs_by_device: dict[str, set[str]] = {}
+    for device_key, room_slug, _device_name_slug in room_slug_prefixes:
+        room_slugs_by_device.setdefault(device_key, set()).add(room_slug)
+    runtime = getattr(entry, "runtime_data", None)
+    ownership = EntityIdOwnership(
+        inventory,
+        room_slugs_by_device,
+        record=getattr(runtime, "entity_id_record", None),
+        suggested=getattr(runtime, "suggested_object_ids", None),
+        started_at=getattr(runtime, "started_at", None),
+        before_platforms=before_platforms,
+    )
 
     # Every unique_id the current inventory can produce for its devices; rows
     # that no longer match (legacy duplicate creations from earlier builds)
@@ -755,8 +802,6 @@ def _migrate_entity_registry(
         removed_entity_ids.add(entity_id)
         current_entity_ids.discard(entity_id)
 
-    owner_device_cache: dict[str, object | None] = {}
-
     def owner_device_for(entity_entry: object) -> object | None:
         """Resolve the Bridge owner for this exact registry row."""
         entity_uid = getattr(entity_entry, "unique_id", "")
@@ -803,9 +848,27 @@ def _migrate_entity_registry(
             stale_duplicate_rows.append(entity_entry)
     for entity_entry in stale_duplicate_rows:
         remove_registry_entity(entity_entry.entity_id)
+    for entity_entry in registry_entries:
+        if (
+            entity_entry.platform == DOMAIN
+            and entity_entry.entity_id not in removed_entity_ids
+        ):
+            ownership.adopt(entity_entry, owner_device_for(entity_entry))
+
+    def rename_registry_entity(
+        entity_entry: object, current_entity_id: str, new_entity_id: str
+    ) -> bool:
+        """Rename one row of ours and remember the new ID as generated."""
+        renamed = _rename_generated_registry_entity(
+            hass, registry, current_entity_id, new_entity_id
+        )
+        if renamed:
+            ownership.renamed(entity_entry, owner_device_for(entity_entry), new_entity_id)
+        return renamed
 
     _relocate_primary_name_collisions(
-        hass,
+        rename_registry_entity,
+        ownership,
         registry,
         registry_entries,
         inventory,
@@ -819,6 +882,8 @@ def _migrate_entity_registry(
         if getattr(candidate_entry, "platform", None) != DOMAIN:
             continue
         candidate_owner = owner_device_for(candidate_entry)
+        if not ownership.movable(candidate_entry, candidate_owner):
+            continue
         candidate_target = _stale_fallback_generated_entity_id(
             candidate_entry,
             candidate_owner,
@@ -827,7 +892,7 @@ def _migrate_entity_registry(
         if candidate_target is not None:
             fallback_repair_rows.append((candidate_entry, candidate_target))
     _repair_numbered_fallback_entity_ids(
-        hass,
+        rename_registry_entity,
         registry,
         fallback_repair_rows,
         current_entity_ids,
@@ -839,6 +904,7 @@ def _migrate_entity_registry(
         registry,
         registry_entries,
         inventory,
+        ownership,
     )
 
     for entity_entry in registry_entries:
@@ -919,6 +985,7 @@ def _migrate_entity_registry(
             new_unique_id = old_to_new[entity_entry.unique_id]
             existing = registry.async_get_entity_id(entity_entry.domain, DOMAIN, new_unique_id)
             if existing is None:
+                ownership.moved_unique_id(entity_entry, new_unique_id)
                 registry.async_update_entity(entity_entry.entity_id, new_unique_id=new_unique_id)
             else:
                 remove_registry_entity(entity_entry.entity_id)
@@ -970,151 +1037,36 @@ def _migrate_entity_registry(
         ):
             remove_registry_entity(entity_entry.entity_id)
             continue
-        new_entity_id = _deduplicated_generated_entity_id(
-            entity_entry,
-            current_device_ids,
-            current_entity_ids,
-        )
-        canonical_primary_entity_id = _canonical_generated_primary_entity_id(
-            entity_entry,
-            owner_device,
-            inventory,
-        )
-        if canonical_primary_entity_id is not None:
-            new_entity_id = canonical_primary_entity_id
-        canonical_state_entity_id = _canonical_generated_state_entity_id(
-            entity_entry,
-            owner_device,
-            inventory,
-        )
-        if canonical_state_entity_id is not None:
-            new_entity_id = canonical_state_entity_id
-        primary_switch_collision_entity_id = primary_switch_collision_targets.get(
-            getattr(entity_entry, "unique_id", "")
-        )
-        if primary_switch_collision_entity_id is not None:
-            new_entity_id = primary_switch_collision_entity_id
-        numbered_entity_id = _canonical_numbered_generated_entity_id(
-            entity_entry,
-            owner_device,
-            inventory,
-        )
-        if (
-            numbered_entity_id is not None
-            and canonical_primary_entity_id is None
-            and canonical_state_entity_id is None
-        ):
-            new_entity_id = numbered_entity_id
-        renamed_this_entry = False
-        if new_entity_id is not None and registry.async_get(new_entity_id) is not None:
-            new_entity_id = None
-        if (
-            new_entity_id is not None
-            and registry.async_get(registry_entity_id) is not None
-        ):
-            if _rename_generated_registry_entity(
-                hass, registry, registry_entity_id, new_entity_id
+        target_entity_id = ownership.suggested_target(entity_entry, owner_device)
+        if target_entity_id is not None:
+            if (
+                registry.async_get(target_entity_id) is None
+                and rename_registry_entity(
+                    entity_entry, registry_entity_id, target_entity_id
+                )
             ):
                 current_entity_ids.discard(registry_entity_id)
-                current_entity_ids.add(new_entity_id)
-                registry_entity_id = new_entity_id
-                renamed_this_entry = True
-        if not renamed_this_entry:
-            room_named_candidates = _room_named_primary_entity_ids(
+                current_entity_ids.add(target_entity_id)
+                registry_entity_id = target_entity_id
+        elif ownership.needs_derived_id(entity_entry, owner_device):
+            registry_entity_id = _rename_to_derived_entity_id(
+                rename_registry_entity,
+                registry,
                 entity_entry,
+                owner_device,
                 inventory,
-                current_entity_ids,
-            )
-            for room_named_entity_id in room_named_candidates:
-                if (
-                    room_named_entity_id != registry_entity_id
-                    and registry.async_get(room_named_entity_id) is None
-                    and room_named_entity_id not in current_entity_ids
-                    and registry.async_get(registry_entity_id) is not None
-                ):
-                    if _rename_generated_registry_entity(
-                        hass, registry, registry_entity_id, room_named_entity_id
-                    ):
-                        current_entity_ids.discard(registry_entity_id)
-                        current_entity_ids.add(room_named_entity_id)
-                        registry_entity_id = room_named_entity_id
-                        renamed_this_entry = True
-                        break
-        if (
-            not renamed_this_entry
-            and _exact_room_named_device_slug(entity_entry, inventory) is None
-        ):
-            room_free_candidates = _room_prefixed_generated_entity_ids(
-                entity_entry,
+                primary_switch_collision_targets,
                 current_device_ids,
                 room_slug_prefixes,
                 current_entity_ids,
             )
-            for room_free_entity_id in room_free_candidates:
-                if (
-                    room_free_entity_id != registry_entity_id
-                    and registry.async_get(room_free_entity_id) is None
-                    and room_free_entity_id not in current_entity_ids
-                    and registry.async_get(registry_entity_id) is not None
-                ):
-                    if _rename_generated_registry_entity(
-                        hass, registry, registry_entity_id, room_free_entity_id
-                    ):
-                        current_entity_ids.discard(registry_entity_id)
-                        current_entity_ids.add(room_free_entity_id)
-                        registry_entity_id = room_free_entity_id
-                        break
-        current_registry_entry = registry.async_get(registry_entity_id)
-        metadata_entry = current_registry_entry or entity_entry
-        canonical_suggested_object_id = _canonical_registry_suggested_object_id(
-            inventory,
-            owner_device,
-            metadata_entry,
-            registry_entity_id,
-        )
-        canonical_object_id_base = _canonical_registry_object_id_base(
-            inventory,
-            owner_device,
-            metadata_entry,
-        )
-        if (
-            getattr(metadata_entry, "name", None) is not None
-            and not _registry_entry_matches_device_state(metadata_entry, owner_device)
-            and not (
-                _stale_restore_object_id(getattr(metadata_entry, "object_id_base", None))
-                or _stale_restore_object_id(
-                    getattr(metadata_entry, "suggested_object_id", None)
-                )
-            )
-        ):
-            canonical_object_id_base = None
-            canonical_suggested_object_id = None
-        if canonical_suggested_object_id is not None:
-            canonical_entity_id = (
-                f"{getattr(metadata_entry, 'domain', '')}.{canonical_suggested_object_id}"
-            )
-            if (
-                canonical_entity_id != getattr(metadata_entry, "entity_id", None)
-                and registry.async_get(canonical_entity_id) is not None
-            ):
-                final_object_id = registry_entity_id.partition(".")[2]
-                numbered_prefix = f"{canonical_suggested_object_id}_"
-                numbered_suffix = (
-                    final_object_id[len(numbered_prefix) :]
-                    if final_object_id.startswith(numbered_prefix)
-                    else ""
-                )
-                if numbered_suffix.isdigit() and int(numbered_suffix) >= 2:
-                    canonical_suggested_object_id = final_object_id
-                else:
-                    canonical_suggested_object_id = None
-                    canonical_object_id_base = None
+        metadata_entry = registry.async_get(registry_entity_id) or entity_entry
         _refresh_generated_registry_metadata(
             registry,
             entry,
             metadata_entry,
-            canonical_object_id_base,
-            canonical_suggested_object_id,
+            registry_entity_id.partition(".")[2],
+            renamed=ownership.was_renamed(entity_entry),
         )
         _refresh_generated_registry_original_name(
             registry,
@@ -1127,11 +1079,130 @@ def _migrate_entity_registry(
             continue
         existing = registry.async_get_entity_id(entity_entry.domain, DOMAIN, new_unique_id)
         if existing is None and registry.async_get(registry_entity_id) is not None:
+            ownership.moved_unique_id(entity_entry, new_unique_id)
             registry.async_update_entity(registry_entity_id, new_unique_id=new_unique_id)
+    ownership.finish(
+        (
+            (entity_entry, owner_device_for(entity_entry))
+            for entity_entry in er.async_entries_for_config_entry(
+                registry, entry.entry_id
+            )
+            if entity_entry.platform == DOMAIN
+        ),
+        forget_missing=allow_removal and inventory.ready,
+    )
     if allow_removal:
         _remove_orphan_bridge_device_cards(
             hass, entry, inventory, registry_entries, removed_entity_ids
         )
+
+
+def _rename_to_derived_entity_id(
+    rename: Callable[[object, str, str], bool],
+    registry: object,
+    entity_entry: object,
+    owner_device: object | None,
+    inventory: BridgeInventory,
+    primary_switch_collision_targets: dict[str, str],
+    current_device_ids: set[str],
+    room_slug_prefixes: list[tuple[str, str, str | None]],
+    current_entity_ids: set[str],
+) -> str:
+    """Move one generated ID to its current form and return the final ID."""
+    registry_entity_id = entity_entry.entity_id
+    if _has_primary_control_entity_id(entity_entry, owner_device, inventory):
+        # The room-free ID is final. The room repair below would add the room
+        # again, and the next pass would remove it.
+        return registry_entity_id
+    new_entity_id = _deduplicated_generated_entity_id(
+        entity_entry,
+        current_device_ids,
+        current_entity_ids,
+    )
+    canonical_primary_entity_id = _canonical_generated_primary_entity_id(
+        entity_entry,
+        owner_device,
+        inventory,
+    )
+    if canonical_primary_entity_id is not None:
+        new_entity_id = canonical_primary_entity_id
+    canonical_state_entity_id = _canonical_generated_state_entity_id(
+        entity_entry,
+        owner_device,
+        inventory,
+    )
+    if canonical_state_entity_id is not None:
+        new_entity_id = canonical_state_entity_id
+    primary_switch_collision_entity_id = primary_switch_collision_targets.get(
+        getattr(entity_entry, "unique_id", "")
+    )
+    if primary_switch_collision_entity_id is not None:
+        new_entity_id = primary_switch_collision_entity_id
+    numbered_entity_id = _canonical_numbered_generated_entity_id(
+        entity_entry,
+        owner_device,
+        inventory,
+    )
+    if (
+        numbered_entity_id is not None
+        and canonical_primary_entity_id is None
+        and canonical_state_entity_id is None
+    ):
+        new_entity_id = numbered_entity_id
+    renamed_this_entry = False
+    if new_entity_id is not None and registry.async_get(new_entity_id) is not None:
+        new_entity_id = None
+    if (
+        new_entity_id is not None
+        and registry.async_get(registry_entity_id) is not None
+    ):
+        if rename(entity_entry, registry_entity_id, new_entity_id):
+            current_entity_ids.discard(registry_entity_id)
+            current_entity_ids.add(new_entity_id)
+            registry_entity_id = new_entity_id
+            renamed_this_entry = True
+    if not renamed_this_entry:
+        room_named_candidates = _room_named_primary_entity_ids(
+            entity_entry,
+            inventory,
+            current_entity_ids,
+        )
+        for room_named_entity_id in room_named_candidates:
+            if (
+                room_named_entity_id != registry_entity_id
+                and registry.async_get(room_named_entity_id) is None
+                and room_named_entity_id not in current_entity_ids
+                and registry.async_get(registry_entity_id) is not None
+            ):
+                if rename(entity_entry, registry_entity_id, room_named_entity_id):
+                    current_entity_ids.discard(registry_entity_id)
+                    current_entity_ids.add(room_named_entity_id)
+                    registry_entity_id = room_named_entity_id
+                    renamed_this_entry = True
+                    break
+    if (
+        not renamed_this_entry
+        and _exact_room_named_device_slug(entity_entry, inventory) is None
+    ):
+        room_free_candidates = _room_prefixed_generated_entity_ids(
+            entity_entry,
+            current_device_ids,
+            room_slug_prefixes,
+            current_entity_ids,
+        )
+        for room_free_entity_id in room_free_candidates:
+            if (
+                room_free_entity_id != registry_entity_id
+                and registry.async_get(room_free_entity_id) is None
+                and room_free_entity_id not in current_entity_ids
+                and registry.async_get(registry_entity_id) is not None
+            ):
+                if rename(entity_entry, registry_entity_id, room_free_entity_id):
+                    current_entity_ids.discard(registry_entity_id)
+                    current_entity_ids.add(room_free_entity_id)
+                    registry_entity_id = room_free_entity_id
+                    break
+    return registry_entity_id
 
 
 def _rename_generated_registry_entity(
@@ -1185,7 +1256,7 @@ def _remove_stale_restored_state(
 
 
 def _repair_numbered_fallback_entity_ids(
-    hass: HomeAssistant,
+    rename: Callable[[object, str, str], bool],
     registry: object,
     fallback_rows: Sequence[tuple[object, str]],
     current_entity_ids: set[str],
@@ -1212,12 +1283,7 @@ def _repair_numbered_fallback_entity_ids(
                 break
             if candidate in reserved or registry.async_get(candidate) is not None:
                 continue
-            if not _rename_generated_registry_entity(
-                hass,
-                registry,
-                current_entity_id,
-                candidate,
-            ):
+            if not rename(entity_entry, current_entity_id, candidate):
                 reserved.add(candidate)
                 continue
             current_entity_ids.discard(current_entity_id)
@@ -1228,7 +1294,8 @@ def _repair_numbered_fallback_entity_ids(
 
 
 def _relocate_primary_name_collisions(
-    hass: HomeAssistant,
+    rename: Callable[[object, str, str], bool],
+    ownership: EntityIdOwnership,
     registry: object,
     registry_entries: Sequence[object],
     inventory: BridgeInventory,
@@ -1274,7 +1341,9 @@ def _relocate_primary_name_collisions(
         targets.setdefault(target, []).append(unique_id)
 
     reserved_targets = set(targets)
-    for entity_entry, _device, _domain, own_target in primary_rows:
+    for entity_entry, device, _domain, own_target in primary_rows:
+        if not ownership.movable(entity_entry, device):
+            continue
         current_entity_id = str(getattr(entity_entry, "entity_id", ""))
         unique_id = str(getattr(entity_entry, "unique_id", ""))
         target_owners = targets.get(current_entity_id, [])
@@ -1292,9 +1361,7 @@ def _relocate_primary_name_collisions(
                 continue
             if candidate in current_entity_ids or registry.async_get(candidate) is not None:
                 continue
-            if not _rename_generated_registry_entity(
-                hass, registry, current_entity_id, candidate
-            ):
+            if not rename(entity_entry, current_entity_id, candidate):
                 continue
             current_entity_ids.discard(current_entity_id)
             current_entity_ids.add(candidate)
@@ -1305,6 +1372,7 @@ def _primary_switch_collision_targets(
     registry: object,
     current_registry_entries: Sequence[object],
     inventory: BridgeInventory,
+    ownership: EntityIdOwnership,
 ) -> dict[str, str]:
     """Return device-name-only IDs for generated primary switches."""
     rows: list[tuple[object, object, str, str]] = []
@@ -1346,7 +1414,8 @@ def _primary_switch_collision_targets(
 )
         generated_group = [
             row for row in ordered_group
-            if _generated_primary_switch_entity_id(
+            if ownership.movable(row[0], row[1])
+            and _generated_primary_switch_entity_id(
                 row[0], row[3],
                 qualified_object_id=_qualified_primary_switch_object_id(inventory, row[1], row[3]),
                 qualified_device_suffix=(slugify(str(getattr(row[1], "device_id", ""))) or row[2]),
@@ -1467,6 +1536,8 @@ def _registry_primary_switch_state(
     unique_id = str(getattr(entity_entry, "unique_id", ""))
     for device in inventory.devices.values():
         device_id = str(getattr(device, "device_id", ""))
+        if not unique_id.startswith(f"{device_id}_"):
+            continue
         state = next(
             (
                 item
@@ -1611,26 +1682,27 @@ def _refresh_generated_registry_metadata(
     registry: object,
     entry: SmartThingsWebConfigEntry,
     entity_entry: object,
-    canonical_object_id_base: str | None,
-    canonical_suggested_object_id: str | None,
+    final_object_id: str,
+    *,
+    renamed: bool,
 ) -> None:
-    """Repair generated restore hints through Home Assistant's public API."""
-    if getattr(entity_entry, "platform", None) != DOMAIN:
+    """Repair the restore hints of a row this pass renamed or an old fallback row.
+
+    Home Assistant writes both hints itself whenever an entity is set up. Any
+    other value here is overwritten on the next start and written back after it,
+    which sent two registry events per entity to every client on each restart. So
+    only write what the next setup would write anyway, and only when needed.
+    """
+    if getattr(entity_entry, "platform", None) != DOMAIN or not final_object_id:
         return
-    if getattr(entity_entry, "name", None) is not None and not (
-        _stale_restore_object_id(getattr(entity_entry, "object_id_base", None))
-        or _stale_restore_object_id(getattr(entity_entry, "suggested_object_id", None))
-    ):
+    object_id_base = getattr(entity_entry, "object_id_base", None)
+    suggested_object_id = getattr(entity_entry, "suggested_object_id", None)
+    stale = _stale_restore_object_id(object_id_base) or _stale_restore_object_id(
+        suggested_object_id
+    )
+    if not stale and (not renamed or getattr(entity_entry, "name", None) is not None):
         return
-    if canonical_suggested_object_id is None:
-        return
-    if (
-        getattr(entity_entry, "object_id_base", None)
-        == canonical_object_id_base
-        and getattr(entity_entry, "suggested_object_id", None)
-        == canonical_suggested_object_id
-        and getattr(entity_entry, "has_entity_name", True) is True
-    ):
+    if object_id_base is None and suggested_object_id == final_object_id:
         return
     get_or_create = getattr(registry, "async_get_or_create", None)
     if not callable(get_or_create):
@@ -1640,9 +1712,8 @@ def _refresh_generated_registry_metadata(
         DOMAIN,
         getattr(entity_entry, "unique_id", ""),
         config_entry=entry,
-        has_entity_name=True,
-        object_id_base=canonical_object_id_base,
-        suggested_object_id=canonical_suggested_object_id,
+        object_id_base=None,
+        suggested_object_id=final_object_id,
     )
 
 
@@ -1685,63 +1756,6 @@ def _refresh_generated_registry_original_name(
             update(getattr(entity_entry, "entity_id", ""), original_name=name)
         except TypeError:
             return
-
-
-def _canonical_registry_object_id_base(
-    inventory: BridgeInventory,
-    device: object,
-    entity_entry: object,
-) -> str | None:
-    """Return the generated entity-local object ID base without stale fallbacks."""
-    unique_id = getattr(entity_entry, "unique_id", None)
-    device_id = getattr(device, "device_id", "")
-    domain = getattr(entity_entry, "domain", "")
-    domain_value = getattr(domain, "value", domain)
-    if domain_value == "fan" and unique_id == f"{device_id}_fan":
-        return None
-    state = next(
-        (
-            item
-            for item in getattr(device, "states", {}).values()
-            if entity_unique_id(device_id, item) == unique_id
-        ),
-        None,
-    )
-    if state is not None:
-        if (
-            domain_value == "binary_sensor"
-            and getattr(state, "attribute", None) == "presence"
-            and _single_presence_state(device, state)
-        ):
-            return "presence"
-        if _registry_state_is_primary_control(domain_value, device, state):
-            return None
-        switch_role = secondary_switch_name_overrides(device).get(state.key)
-        if (
-            getattr(entity_entry, "domain", "") == Platform.SWITCH
-            and getattr(state, "attribute", None) == "switch"
-            and switch_role is not None
-        ):
-            return slugify(switch_role) or None
-        return slugify(
-            _generated_registry_state_name(
-                entity_entry,
-                device,
-                state,
-                inventory,
-            )
-        ) or None
-    fallback_suffix = _fallback_entity_suffix_name(entity_entry, device)
-    if fallback_suffix is not None:
-        return fallback_suffix
-    object_id_base = getattr(entity_entry, "object_id_base", None)
-    if (
-        isinstance(object_id_base, str)
-        and object_id_base.strip()
-        and not _fallback_state_name_base(object_id_base, device)
-    ):
-        return slugify(object_id_base) or None
-    return None
 
 
 def _remove_orphan_bridge_device_cards(
@@ -2128,6 +2142,37 @@ def _canonical_generated_primary_entity_id(
     return target if target != getattr(entity_entry, "entity_id", "") else None
 
 
+def _has_primary_control_entity_id(
+    entity_entry: object,
+    device: object | None,
+    inventory: BridgeInventory,
+) -> bool:
+    """Return whether a device's main control already has its canonical ID."""
+    if device is None:
+        return False
+    domain = getattr(entity_entry, "domain", "")
+    domain_value = getattr(domain, "value", domain)
+    unique_id = getattr(entity_entry, "unique_id", "")
+    device_id = str(getattr(device, "device_id", ""))
+    if unique_id != f"{device_id}_fan" or domain_value != "fan":
+        state = next(
+            (
+                item
+                for item in getattr(device, "states", {}).values()
+                if entity_unique_id(device_id, item) == unique_id
+            ),
+            None,
+        )
+        if state is None or not _registry_state_is_primary_control(
+            domain_value, device, state
+        ):
+            return False
+    object_id = canonical_primary_control_object_id(inventory, device)
+    return bool(object_id) and getattr(entity_entry, "entity_id", "") == (
+        f"{domain_value}.{object_id}"
+    )
+
+
 def _registry_state_is_primary_control(
     domain: object,
     device: object,
@@ -2248,21 +2293,6 @@ def _stale_restore_object_id(value: object) -> bool:
     if not isinstance(value, str):
         return False
     return slugify(value).startswith("smartthings_device_dev_")
-
-
-def _registry_entry_matches_device_state(
-    entity_entry: object,
-    device: object | None,
-) -> bool:
-    """Return whether this registry row is backed by a current Bridge state."""
-    if device is None:
-        return False
-    device_id = str(getattr(device, "device_id", ""))
-    unique_id = getattr(entity_entry, "unique_id", "")
-    return any(
-        entity_unique_id(device_id, state) == unique_id
-        for state in getattr(device, "states", {}).values()
-    )
 
 
 def _generated_registry_state_name(
