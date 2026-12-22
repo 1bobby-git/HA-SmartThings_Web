@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { DeviceDetailDiscovery } from "../../src/browser/device-detail-discovery.js";
+import { DeviceDetailDiscovery, detailDiscoveryRestMs } from "../../src/browser/device-detail-discovery.js";
 import type { BridgeInventory } from "../../src/state/device-store.js";
 
 describe("DeviceDetailDiscovery", () => {
@@ -285,6 +285,97 @@ describe("DeviceDetailDiscovery", () => {
     expect(await discovery.runOne()).toBe("inspected");
     expect(await discovery.runOne()).toBe("inspected");
     expect(inspected).toEqual(["Home camera", "거실창문센서"]);
+  });
+
+  test("rests four times as long as a visit took, at most five minutes", () => {
+    expect(detailDiscoveryRestMs(0)).toBe(0);
+    expect(detailDiscoveryRestMs(-5)).toBe(0);
+    expect(detailDiscoveryRestMs(3_000)).toBe(12_000);
+    expect(detailDiscoveryRestMs(20_000)).toBe(80_000);
+    expect(detailDiscoveryRestMs(200_000)).toBe(300_000);
+  });
+
+  test.each([
+    { visitMs: 3_000, visitsPerHour: 240 },
+    { visitMs: 8_000, visitsPerHour: 80 },
+    { visitMs: 20_000, visitsPerHour: 35 }
+  ])("keeps page visits of $visitMs ms to a fifth of the time", async ({ visitMs, visitsPerHour }) => {
+    const sweep = pacedSweep({ visitMs });
+    const visits = await sweep.runFor(60 * 60 * 1_000);
+
+    expect(visits.length * visitMs / (60 * 60 * 1_000)).toBeLessThanOrEqual(0.2);
+    expect(visits).toHaveLength(visitsPerHour);
+  });
+
+  test("a failed or interrupted visit also earns a rest, and the interrupted one keeps its attempt", async () => {
+    let nowMs = 0;
+    let message = "command_target_not_found";
+    const inspectDeviceDetails = vi.fn(async () => {
+      nowMs += 10_000;
+      if (message) throw new Error(message);
+    });
+    const discovery = new DeviceDetailDiscovery({
+      inventory: () => undiscoveredOnlyInventory(),
+      inspector: { inspectDeviceDetails },
+      canInspect: () => true,
+      restAfterVisitMs: detailDiscoveryRestMs,
+      now: () => nowMs
+    });
+
+    expect(await discovery.runOne()).toBe("failed");
+    expect(discovery.lastVisit()).toEqual({ durationMs: 10_000, restMs: 40_000 });
+    nowMs += 39_999;
+    expect(await discovery.runOne()).toBe("resting");
+    nowMs += 1;
+    message = "detail_discovery_preempted";
+    expect(await discovery.runOne()).toBe("blocked");
+    expect(await discovery.runOne()).toBe("resting");
+    nowMs += 40_000;
+    message = "";
+    expect(await discovery.runOne()).toBe("inspected");
+    nowMs += 40_000;
+    expect(await discovery.runOne()).toBe("idle");
+    expect(inspectDeviceDetails).toHaveBeenCalledTimes(3);
+  });
+
+  test("a browser restart does not cut a rest short", async () => {
+    const sweep = pacedSweep({ visitMs: 10_000 });
+    expect(await sweep.discovery.runOne()).toBe("inspected");
+    sweep.discovery.reset();
+    expect(await sweep.discovery.runOne()).toBe("resting");
+    sweep.advance(40_000);
+    expect(await sweep.discovery.runOne()).toBe("inspected");
+  });
+
+  test("a clock that is set back ends the rest instead of stretching it", async () => {
+    const sweep = pacedSweep({ visitMs: 10_000 });
+    expect(await sweep.discovery.runOne()).toBe("inspected");
+    sweep.advance(-60 * 60 * 1_000);
+    expect(await sweep.discovery.runOne()).toBe("inspected");
+  });
+
+  test("a pending command still reports blocked while resting", async () => {
+    let allowed = true;
+    const sweep = pacedSweep({ visitMs: 10_000, canInspect: () => allowed });
+    expect(await sweep.discovery.runOne()).toBe("inspected");
+    allowed = false;
+    expect(await sweep.discovery.runOne()).toBe("blocked");
+  });
+
+  test("visits a switch that lacks its toggle after cameras and before sensors", async () => {
+    const inspected: string[] = [];
+    const camera = cameraInventory().devices.at(-1)!;
+    const sensor = tieredRefreshPriorityInventory().devices.find((device) => device.name === "거실창문센서")!;
+    const plug = switchWithUnrelatedButtonInventory().devices[0]!;
+    const discovery = new DeviceDetailDiscovery({
+      inventory: () => ({ ...inventory(), devices: [sensor, plug, camera] }),
+      inspector: { inspectDeviceDetails: async ({ deviceName }) => { inspected.push(deviceName); } },
+      canInspect: () => true,
+      maxAttempts: 1
+    });
+
+    for (let pass = 0; pass < 3; pass += 1) expect(await discovery.runOne()).toBe("inspected");
+    expect(inspected).toEqual([camera.name, plug.name, sensor.name]);
   });
 
   test("pauses while runtime or the physical-action probe forbids extra pages", async () => {
@@ -599,6 +690,35 @@ function actionableControlInventory(): BridgeInventory {
         }
       ]
     }))
+  };
+}
+
+/** Many sensors, a visit that takes a fixed time, and the runtime's 15-second tick. */
+function pacedSweep({ visitMs, canInspect = () => true }: { visitMs: number; canInspect?: () => boolean }) {
+  let nowMs = 0;
+  const visits: number[] = [];
+  const base = undiscoveredOnlyInventory();
+  const devices = Array.from({ length: 500 }, (_, index) => ({
+    ...base.devices[0]!, id: `dev_${index}`, name: `Sensor ${index}`
+  }));
+  const discovery = new DeviceDetailDiscovery({
+    inventory: () => ({ ...base, devices }),
+    inspector: { inspectDeviceDetails: async () => { visits.push(nowMs); nowMs += visitMs; } },
+    canInspect,
+    restAfterVisitMs: detailDiscoveryRestMs,
+    now: () => nowMs
+  });
+  return {
+    discovery,
+    advance: (ms: number) => { nowMs += ms; },
+    runFor: async (totalMs: number) => {
+      for (let tick = 0; tick < totalMs; tick += 15_000) {
+        if (nowMs > tick) continue;
+        nowMs = tick;
+        await discovery.runOne();
+      }
+      return visits;
+    }
   };
 }
 

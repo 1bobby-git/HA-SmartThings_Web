@@ -442,7 +442,7 @@ class SmartThingsWebSensorSetupTests(unittest.IsolatedAsyncioTestCase):
         devices = {f"dev_{index}": temperature(index) for index in range(size * 2 + 1)}
         runtime = SmartThingsWebRuntime(
             object(), "loc_001",
-            BridgeInventory(1, True, "1.8.95", "7:test", {"loc_001": "Home"}, {}, devices),
+            BridgeInventory(1, True, "1.8.96", "7:test", {"loc_001": "Home"}, {}, devices),
         )
         entry = SimpleNamespace(runtime_data=runtime, async_on_unload=lambda _callback: None)
         added: list[list[SmartThingsWebSensor]] = []

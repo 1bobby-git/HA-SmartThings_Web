@@ -10,22 +10,22 @@ const standaloneDockerfile = () => readText("docker/Dockerfile");
 const composeConfig = () => YAML.parse(readText("docker/compose.example.yaml")) as Record<string, unknown>;
 
 describe("Home Assistant add-on metadata", () => {
-  test("packages faster entity updates and lighter storage with protocol 7 as version 1.8.95", () => {
+  test("packages paced detail visits for slow computers with protocol 7 as version 1.8.96", () => {
     const config = addonConfig();
     const packageMetadata = JSON.parse(readText("package.json")) as Record<string, unknown>;
     const protocolMetadata = JSON.parse(readText("protocol/version.json")) as Record<string, unknown>;
     const runtime = readText("bridge/src/runtime.ts");
     const changelog = readText("addon/smartthings_web_bridge/CHANGELOG.md");
 
-    expect(config.version).toBe("1.8.95");
+    expect(config.version).toBe("1.8.96");
     expect(config.homeassistant_api).toBe(true);
     expect(config.hassio_api).toBe(true);
     expect(config.discovery).toEqual(["smartthings_web"]);
-    expect(packageMetadata.version).toBe("1.8.95");
-    expect(protocolMetadata.bridge_version).toBe("1.8.95");
+    expect(packageMetadata.version).toBe("1.8.96");
+    expect(protocolMetadata.bridge_version).toBe("1.8.96");
     expect(protocolMetadata.protocol_version).toBe(7);
-    expect(runtime).toContain('const bridgeVersion = "1.8.95";');
-    expect(changelog).toContain("## 1.8.95");
+    expect(runtime).toContain('const bridgeVersion = "1.8.96";');
+    expect(changelog).toContain("## 1.8.96");
     expect(changelog).toContain("## 1.8.38");
     expect(changelog).toContain("## 1.8.37");
     expect(changelog).toContain("## 1.8.12");

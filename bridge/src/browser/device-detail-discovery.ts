@@ -20,6 +20,20 @@ interface DeviceDetailInspector {
   }): Promise<void>;
 }
 
+/** Rest this many times as long as the visit took, so visits use at most a fifth of the time. */
+const VISIT_REST_FACTOR = 4;
+/** One visit that hangs must not hold up the rest of the sweep for longer than this. */
+const MAX_VISIT_REST_MS = 5 * 60 * 1_000;
+
+/**
+ * Every visit loads the whole SmartThings web app in a new tab. A fast computer
+ * is done within seconds, but on a Raspberry Pi 4 the visits followed each other
+ * almost without a pause. The rest grows with the time a visit really took.
+ */
+export function detailDiscoveryRestMs(visitMs: number): number {
+  return Math.min(MAX_VISIT_REST_MS, Math.max(0, visitMs) * VISIT_REST_FACTOR);
+}
+
 /** Look again this often even when no inventory-wide change was announced. */
 const IDLE_RECHECK_MS = 5 * 60 * 1_000;
 
@@ -32,6 +46,8 @@ interface DeviceDetailDiscoveryOptions {
   resolveCameraImageUrl?: (deviceId: string) => string | undefined;
   maxAttempts?: number;
   exhaustionStore?: DetailDiscoveryExhaustionStore;
+  /** How long to leave the browser alone after a visit; no rest when omitted. */
+  restAfterVisitMs?: (visitMs: number) => number;
   now?: () => number;
 }
 
@@ -40,7 +56,13 @@ export type DeviceDetailDiscoveryResult =
   | "busy"
   | "failed"
   | "idle"
-  | "inspected";
+  | "inspected"
+  | "resting";
+
+export interface DeviceDetailDiscoveryVisit {
+  durationMs: number;
+  restMs: number;
+}
 
 export interface DeviceDetailDiscoveryFailure {
   deviceId: string;
@@ -53,6 +75,8 @@ export class DeviceDetailDiscovery {
   #running = false;
   #lastFailure: DeviceDetailDiscoveryFailure | undefined;
   #idleAt: { revision: number; atMs: number } | undefined;
+  #rest: { fromMs: number; durationMs: number } | undefined;
+  #lastVisit: DeviceDetailDiscoveryVisit | undefined;
   readonly #exhausted: Map<string, DetailDiscoveryExhaustion>;
   readonly #now: () => number;
 
@@ -68,6 +92,7 @@ export class DeviceDetailDiscovery {
     this.#exhausted = loaded;
   }
 
+  /** A new browser session starts over, but a rest that is under way still counts. */
   reset(): void {
     this.#attempts.clear();
     this.#idleAt = undefined;
@@ -78,6 +103,10 @@ export class DeviceDetailDiscovery {
     return this.#lastFailure;
   }
 
+  lastVisit(): DeviceDetailDiscoveryVisit | undefined {
+    return this.#lastVisit;
+  }
+
   isRunning(): boolean {
     return this.#running;
   }
@@ -85,6 +114,7 @@ export class DeviceDetailDiscovery {
   async runOne(): Promise<DeviceDetailDiscoveryResult> {
     if (this.#running) return "busy";
     if (!this.options.canInspect()) return "blocked";
+    if (this.#resting()) return "resting";
     const revision = this.options.revision?.();
     if (this.#stillIdle(revision)) return "idle";
     const inventory = this.options.inventory();
@@ -97,6 +127,7 @@ export class DeviceDetailDiscovery {
     if (!device) return "idle";
     this.#attempts.set(device.id, (this.#attempts.get(device.id) ?? 0) + 1);
     this.#running = true;
+    const startedAtMs = this.#now();
     try {
       const locationNames = Object.fromEntries(
         inventory.locations.map((location) => [location.id, location.name])
@@ -134,8 +165,27 @@ export class DeviceDetailDiscovery {
       this.#recordExhaustion(device);
       return "failed";
     } finally {
+      // A failed or interrupted visit loaded the page too, so it earns a rest as well.
+      this.#restAfterVisit(startedAtMs);
       this.#running = false;
     }
+  }
+
+  #restAfterVisit(startedAtMs: number): void {
+    const fromMs = this.#now();
+    const durationMs = Math.max(0, fromMs - startedAtMs);
+    const restMs = this.options.restAfterVisitMs?.(durationMs) ?? 0;
+    this.#rest = restMs > 0 ? { fromMs, durationMs: restMs } : undefined;
+    this.#lastVisit = { durationMs, restMs };
+  }
+
+  #resting(): boolean {
+    if (this.#rest === undefined) return false;
+    const elapsedMs = this.#now() - this.#rest.fromMs;
+    // A clock that was set back must not turn a short rest into a long one.
+    if (elapsedMs >= 0 && elapsedMs < this.#rest.durationMs) return true;
+    this.#rest = undefined;
+    return false;
   }
 
   #stillIdle(revision: number | undefined): boolean {
@@ -231,6 +281,11 @@ const refreshDetailAttributes = new Set(["battery", "contact", "signalMetrics"])
 
 function inspectionPriority(device: BridgeDevice): number {
   if (isCameraImageDevice(device)) {
+    return -2;
+  }
+  // A power switch without its exact toggle can gain a working control from the
+  // visit, so it goes before sensors that only gain a refresh button.
+  if (!hasExactPrimaryToggle(device)) {
     return -1;
   }
   if (!hasActionableControl(device)) {

@@ -22,7 +22,7 @@ import { NativeSessionMaintenance } from "./browser/native-session-maintenance.j
 import { SessionMaintenanceGate } from "./browser/session-maintenance.js";
 import { BrowserSupervisor } from "./browser/browser-supervisor.js";
 import { SmartThingsWebUiCommandExecutor } from "./browser/command-page.js";
-import { DeviceDetailDiscovery } from "./browser/device-detail-discovery.js";
+import { DeviceDetailDiscovery, detailDiscoveryRestMs } from "./browser/device-detail-discovery.js";
 import { FileDetailDiscoveryStore } from "./state/detail-discovery-store.js";
 import { AuthenticatedSmartThingsSession } from "./advanced/authenticated-session.js";
 import { AdvancedInventoryAdapter } from "./advanced/inventory-adapter.js";
@@ -130,7 +130,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.95";
+const bridgeVersion = "1.8.96";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PERSIST_LOG_INTERVAL_MS = 10 * 60_000;
@@ -645,6 +645,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     inspector: legacyCommandExecutor,
     resolveCameraImageUrl: (deviceId) => cameraImages.thumbnailRequestUrl(deviceId),
     exhaustionStore: new FileDetailDiscoveryStore(paths.dataDir),
+    restAfterVisitMs: detailDiscoveryRestMs,
     canInspect: () => {
       const report = createHealthReport(status.getSnapshot());
       return (
@@ -932,6 +933,9 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
   }, deps.config.heartbeatIntervalMs);
   const detailDiscoveryInterval = setInterval(() => {
     void detailDiscovery.runOne().then((result) => {
+      const visit = result === "inspected" || result === "failed" ? detailDiscovery.lastVisit() : undefined;
+      // Timing only, never a device: shows how heavy a page visit is on this computer.
+      if (visit) log.info(`detail_discovery_visit:${JSON.stringify({ result, ...visit })}`);
       if (result !== "failed") return;
       const current = status.getSnapshot();
       status.update({

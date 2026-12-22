@@ -1012,7 +1012,7 @@ describe("createBridgeRuntime", () => {
     await runtime.browserStartup;
 
     expect(log.info.mock.calls.slice(0, 14)).toEqual([
-      ["bridge_init:version:1.8.95:home_monitor_direct"],
+      ["bridge_init:version:1.8.96:home_monitor_direct"],
       ["bridge_init:data_paths"],
       ["bridge_init:data_paths:data_dir"],
       ["bridge_init:data_paths:profile_dir"],
@@ -3729,6 +3729,30 @@ test("background detail discovery does not start while an Advanced command is pe
   runtime.status.update({ pendingCommandCount: 0 });
   const discovery = run.mock.instances[0] as DeviceDetailDiscovery;
   expect(await discovery.runOne()).toBe("idle");
+});
+
+
+test("logs how long a detail visit took and how long the browser rests, without naming the device", async () => {
+  vi.useFakeTimers();
+  const run = vi.spyOn(DeviceDetailDiscovery.prototype, "runOne").mockResolvedValue("inspected");
+  vi.spyOn(DeviceDetailDiscovery.prototype, "lastVisit").mockReturnValue({ durationMs: 8_000, restMs: 32_000 });
+  const root = createTempRoot();
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const runtime = await createBridgeRuntime(createDeps(root, {
+    log,
+    chromium: { launchPersistentContext: vi.fn(async () =>
+      new FakeContext([new FakePage("https://my.smartthings.com/location/loc_001/rooms")])) }
+  }));
+  runtimes.push(runtime); await runtime.browserStartup;
+
+  await vi.advanceTimersByTimeAsync(15_000);
+  const line = 'detail_discovery_visit:{"result":"inspected","durationMs":8000,"restMs":32000}';
+  expect(log.info).toHaveBeenCalledWith(line);
+
+  run.mockResolvedValue("resting");
+  log.info.mockClear();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(log.info).not.toHaveBeenCalledWith(line);
 });
 
 
