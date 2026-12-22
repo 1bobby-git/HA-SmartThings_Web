@@ -148,6 +148,12 @@ interface BackgroundPreemption {
 
 const WARM_DETAIL_IDENTITY_TIMEOUT_MS = 500;
 const MAX_WARM_PAGE_TTL_MS = 24 * 60 * 60_000;
+/**
+ * How long the tab of the last web-page command stays open for the next one.
+ * Playwright keeps every tab rendering, so it costs memory and CPU all along, and
+ * the main tab is neither reconnected nor refreshed while it is open.
+ */
+export const WARM_COMMAND_PAGE_TTL_MS = 15 * 60_000;
 const VERIFIED_ROUTE_IDENTITY_TIMEOUT_MS = 1_500;
 const VERIFIED_ROUTE_TTL_MS = 24 * 60 * 60_000;
 const MAX_VERIFIED_DETAIL_ROUTES = 256;

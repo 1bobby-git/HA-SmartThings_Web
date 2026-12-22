@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { SmartThingsWebUiCommandExecutor } from "../../src/browser/command-page.js";
+import { SmartThingsWebUiCommandExecutor, WARM_COMMAND_PAGE_TTL_MS } from "../../src/browser/command-page.js";
 
 class FakeLocator {
   readonly click = vi.fn(async () => undefined);
@@ -1378,6 +1378,37 @@ describe("SmartThingsWebUiCommandExecutor", () => {
       expect(executor.hasWarmCommandPage()).toBe(true);
 
       now = 1_101;
+      expect(executor.hasWarmCommandPage()).toBe(false);
+      await vi.waitFor(() => expect(page.close).toHaveBeenCalledTimes(1));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("keeps the command tab for fifteen minutes after its last use, not for a day", async () => {
+    let now = 100;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const page = new FakeCommandPage();
+    const openCommandPage = vi.fn(async () => page);
+    const manager = { openCommandPage };
+    const executor = new SmartThingsWebUiCommandExecutor(
+      () => manager,
+      undefined,
+      { warmPageTtlMs: WARM_COMMAND_PAGE_TTL_MS }
+    );
+    page.card.click.mockImplementation(async () => {
+      page.currentUrl = "https://my.smartthings.com/location/loc_001/device/device_raw_001";
+    });
+    try {
+      expect(WARM_COMMAND_PAGE_TTL_MS).toBe(15 * 60_000);
+      await executor.executeSwitch({ deviceName: "Safe plug", locationId: "loc_001" });
+      now += 14 * 60_000;
+      await executor.executeSwitch({ deviceName: "Safe plug", locationId: "loc_001" });
+      expect(openCommandPage).toHaveBeenCalledTimes(1);
+
+      now += 15 * 60_000 - 1;
+      expect(executor.hasWarmCommandPage()).toBe(true);
+      now += 1;
       expect(executor.hasWarmCommandPage()).toBe(false);
       await vi.waitFor(() => expect(page.close).toHaveBeenCalledTimes(1));
     } finally {

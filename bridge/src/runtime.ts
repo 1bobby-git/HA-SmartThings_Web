@@ -21,7 +21,7 @@ import { ensureNativeKeepSignedIn, readNativeKeepSignedIn, supportsNativeLoginPo
 import { NativeSessionMaintenance } from "./browser/native-session-maintenance.js";
 import { SessionMaintenanceGate } from "./browser/session-maintenance.js";
 import { BrowserSupervisor } from "./browser/browser-supervisor.js";
-import { SmartThingsWebUiCommandExecutor } from "./browser/command-page.js";
+import { SmartThingsWebUiCommandExecutor, WARM_COMMAND_PAGE_TTL_MS } from "./browser/command-page.js";
 import { DeviceDetailDiscovery, detailDiscoveryRestMs } from "./browser/device-detail-discovery.js";
 import { FileDetailDiscoveryStore } from "./state/detail-discovery-store.js";
 import { AuthenticatedSmartThingsSession } from "./advanced/authenticated-session.js";
@@ -476,7 +476,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     (rawLocationId) =>
       aliases.alias("location", aliases.alias("location", rawLocationId)),
     {
-      warmPageTtlMs: 24 * 60 * 60_000,
+      warmPageTtlMs: WARM_COMMAND_PAGE_TTL_MS,
       onDiagnostic: (stage) => log.info(`command_diag:${stage}`),
       onHomeMonitorDiagnostic: (diagnostics) =>
         log.info(
