@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
+import threading
 from types import ModuleType
 from typing import Any
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientConnectionError, StreamReader
 
@@ -109,6 +110,26 @@ class BridgeCommandTimeoutTests(IsolatedAsyncioTestCase):
                 "http://local-smartthings-web-bridge:8100",
             ),
         )
+
+    async def test_inventory_is_parsed_beside_the_event_loop(self) -> None:
+        client = SmartThingsWebBridgeClient(object(), "http://localhost:8099", "x" * 32)  # type: ignore[arg-type]
+        client._request_json = AsyncMock(return_value={"schemaVersion": 1, "sequence": 7, "devices": []})
+        threads: list[int] = []
+
+        def recording_parse(raw: dict[str, Any]) -> Any:
+            threads.append(threading.get_ident())
+            return parse_inventory(raw)
+
+        module_globals = SmartThingsWebBridgeClient.async_get_inventory.__globals__
+        with patch.dict(module_globals, parse_inventory=recording_parse):
+            result = await client.async_get_inventory()
+
+        self.assertEqual(result.sequence, 7)
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], threading.get_ident())
+        with self.assertRaises(BridgeClientError):
+            client._request_json = AsyncMock(return_value={"schemaVersion": 99})
+            await client.async_get_inventory()
 
     async def test_inventory_falls_back_to_repository_addon_hostname(self) -> None:
         class FallbackSession:

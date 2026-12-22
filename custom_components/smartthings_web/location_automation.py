@@ -98,8 +98,12 @@ class _LocationAutomationEntity:
     runtime: SmartThingsWebRuntime
 
     async def async_added_to_hass(self) -> None:
-        """Follow Bridge inventory pushes."""
-        self.async_on_remove(self.runtime.subscribe(self.async_write_ha_state))  # type: ignore[attr-defined]
+        """Follow mode and rule changes, plus what decides availability and names."""
+        write = self.async_write_ha_state  # type: ignore[attr-defined]
+        self.async_on_remove(self.runtime.subscribe(write))  # type: ignore[attr-defined]
+        self.async_on_remove(  # type: ignore[attr-defined]
+            self.runtime.subscribe_location_automation(write)
+        )
 
 
 class LocationModeSelectLogic(_LocationAutomationEntity):

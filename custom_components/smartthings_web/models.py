@@ -10,11 +10,15 @@ from datetime import UTC, datetime
 from math import isfinite
 import logging
 import re
+from time import monotonic
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# One broken entity can fail on every push; its traceback is needed once, not each time.
+_LISTENER_ERROR_LOG_INTERVAL = 60.0
 
 
 @dataclass
@@ -292,6 +296,7 @@ class SmartThingsWebRuntime:
         tuple[str, tuple[str, str, str]], set[Callable[[], None]]
     ] = field(default_factory=dict)
     device_listeners: dict[str, set[Callable[[], None]]] = field(default_factory=dict)
+    automation_listeners: set[Callable[[], None]] = field(default_factory=set)
     image_updates: dict[str, BridgeImageUpdate] = field(default_factory=dict)
     listener_coalesce_ms: int = 0
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -301,7 +306,15 @@ class SmartThingsWebRuntime:
     _pending_listeners: set[Callable[[], None]] = field(
         default_factory=set, init=False, repr=False
     )
+    # State listeners called in the current coalescing window; a further change
+    # inside that window waits for its end instead of writing once per event.
+    _recent_state_listeners: set[Callable[[], None]] = field(
+        default_factory=set, init=False, repr=False
+    )
     _listener_flush_handle: Any = field(default=None, init=False, repr=False)
+    _listener_errors: dict[str, tuple[float, int]] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Subscribe to state changes."""
@@ -332,6 +345,22 @@ class SmartThingsWebRuntime:
         return lambda: self._remove_scoped_listener(
             self.device_listeners, device_id, listener
         )
+
+    def subscribe_location_automation(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Subscribe to the current mode and rule values of the location.
+
+        New or removed modes and rules are a discovery change and still reach
+        the general listeners; a rule that merely ran does not wake them.
+        """
+        self.automation_listeners.add(listener)
+
+        def unsubscribe() -> None:
+            self.automation_listeners.discard(listener)
+            self._discard_unsubscribed_listener(listener)
+
+        return unsubscribe
 
     def remember_suggested_object_id(
         self, domain: str, unique_id: str, object_id: str, device: BridgeDevice
@@ -465,7 +494,12 @@ class SmartThingsWebRuntime:
         *,
         allow_sequence_reset: bool,
     ) -> bool:
-        """Atomically merge the newest full or partial Bridge inventory."""
+        """Atomically merge the newest full or partial Bridge inventory.
+
+        The result reuses unchanged objects of the inventory it replaces, which
+        also makes the comparisons below cheap. It never shares a mutable object
+        with ``latest``, which belongs to the caller.
+        """
         current = self.inventory
         if not allow_sequence_reset and latest.sequence < current.sequence:
             return False
@@ -488,7 +522,7 @@ class SmartThingsWebRuntime:
         if authoritative:
             devices = (
                 {
-                    device_id: deepcopy(device)
+                    device_id: _carry_over_device(device)
                     for device_id, device in current.devices.items()
                     if device.location_id == self.location_id
                 }
@@ -496,13 +530,16 @@ class SmartThingsWebRuntime:
                 else {}
             )
         else:
-            devices = deepcopy(current.devices)
+            devices = {
+                device_id: _carry_over_device(device)
+                for device_id, device in current.devices.items()
+            }
         for device_id, latest_device in latest.devices.items():
             existing = current.devices.get(device_id)
             if existing is None:
                 devices[device_id] = deepcopy(latest_device)
                 continue
-            states = {} if authoritative else deepcopy(existing.states)
+            states = {} if authoritative else dict(existing.states)
             for key, candidate in latest_device.states.items():
                 present = existing.states.get(key)
                 verified_light_read = (
@@ -514,9 +551,9 @@ class SmartThingsWebRuntime:
                     and latest_device.location_id == existing.location_id
                 )
                 if present is None or _state_is_newer(candidate, present) or verified_light_read:
-                    states[key] = deepcopy(candidate)
+                    states[key] = _copy_state(candidate)
                 elif authoritative:
-                    states[key] = deepcopy(present)
+                    states[key] = present
             devices[device_id] = BridgeDevice(
                 device_id=latest_device.device_id,
                 location_id=latest_device.location_id,
@@ -528,14 +565,16 @@ class SmartThingsWebRuntime:
                 presentation=latest_device.presentation,
                 states=states,
                 controls=(
-                    deepcopy(latest_device.controls)
+                    _keep_equal(existing.controls, latest_device.controls)
                     if authoritative
                     else {**existing.controls, **latest_device.controls}
                 ),
-                commands=deepcopy(latest_device.commands),
-                command_omissions=deepcopy(latest_device.command_omissions),
-                advanced=deepcopy(
-                    latest_device.advanced
+                commands=_keep_equal(existing.commands, latest_device.commands),
+                command_omissions=_keep_equal(
+                    existing.command_omissions, latest_device.command_omissions
+                ),
+                advanced=(
+                    _keep_equal(existing.advanced, latest_device.advanced)
                     if latest_device.advanced is not None
                     else existing.advanced
                 ),
@@ -567,12 +606,12 @@ class SmartThingsWebRuntime:
             rooms=(
                 {
                     **{
-                        room_id: deepcopy(room)
+                        room_id: room
                         for room_id, room in current.rooms.items()
                         if preserve_selected_location
                         and room[0] == self.location_id
                     },
-                    **deepcopy(latest.rooms),
+                    **latest.rooms,
                 }
                 if authoritative
                 else {**current.rooms, **latest.rooms}
@@ -613,13 +652,17 @@ class SmartThingsWebRuntime:
             current, merged
         )
         notify_global = not _inventory_discovery_payload_equal(current, merged)
+        notify_automation = current.location_automations != merged.location_automations
         self.inventory = merged
-        if not changed_device_ids and not changed_state_keys and not notify_global:
+        if not (
+            changed_device_ids or changed_state_keys or notify_global or notify_automation
+        ):
             return False
         self._notify_listeners(
             device_ids=changed_device_ids,
             state_keys=changed_state_keys,
             notify_global=notify_global,
+            notify_automation=notify_automation,
         )
         return True
 
@@ -676,6 +719,7 @@ class SmartThingsWebRuntime:
                 or state.attribute in DEVICE_REGISTRY_ATTRIBUTES
             ),
             immediate=state.attribute in EVENT_ATTRIBUTES,
+            leading_state=True,
         )
         return True
 
@@ -685,9 +729,15 @@ class SmartThingsWebRuntime:
         device_ids: set[str] | None = None,
         state_keys: set[tuple[str, tuple[str, str, str]]] | None = None,
         notify_global: bool = True,
+        notify_automation: bool = False,
         immediate: bool = False,
+        leading_state: bool = False,
     ) -> None:
         listeners = set(self.listeners) if notify_global else set()
+        if notify_automation or (notify_global and device_ids is None):
+            listeners.update(self.automation_listeners)
+        # Entities that show exactly the changed state, and nothing else.
+        exact: set[Callable[[], None]] = set()
         if device_ids is None:
             for scoped in self.device_listeners.values():
                 listeners.update(scoped)
@@ -702,7 +752,9 @@ class SmartThingsWebRuntime:
                         listeners.update(scoped)
             else:
                 for key in state_keys:
-                    listeners.update(self.state_listeners.get(key, ()))
+                    exact.update(self.state_listeners.get(key, ()))
+                exact -= listeners
+                listeners |= exact
         if not listeners:
             return
         if immediate or self.listener_coalesce_ms <= 0:
@@ -717,7 +769,20 @@ class SmartThingsWebRuntime:
         except RuntimeError:
             self._dispatch_listeners(listeners)
             return
-        self._pending_listeners.update(listeners)
+        # An entity backed by one state has nothing to wait for: write its first
+        # change now and batch only what follows within the window. Entities that
+        # combine several states keep the batch, so they never show half of one.
+        first = (
+            exact - self._recent_state_listeners - self._pending_listeners
+            if leading_state
+            else set()
+        )
+        self._recent_state_listeners |= first
+        self._pending_listeners |= listeners - first
+        self._arm_listener_flush(loop)
+        self._dispatch_listeners(first)
+
+    def _arm_listener_flush(self, loop: asyncio.AbstractEventLoop) -> None:
         if self._listener_flush_handle is None:
             self._listener_flush_handle = loop.call_later(
                 max(1, self.listener_coalesce_ms) / 1000,
@@ -728,15 +793,41 @@ class SmartThingsWebRuntime:
         self._listener_flush_handle = None
         listeners = set(self._pending_listeners)
         self._pending_listeners.clear()
+        # What is written now starts the next window for the same listeners.
+        self._recent_state_listeners = set(listeners)
+        if listeners:
+            try:
+                self._arm_listener_flush(asyncio.get_running_loop())
+            except RuntimeError:
+                self._recent_state_listeners.clear()
         self._dispatch_listeners(listeners)
 
-    @staticmethod
-    def _dispatch_listeners(listeners: set[Callable[[], None]]) -> None:
+    def _dispatch_listeners(self, listeners: set[Callable[[], None]]) -> None:
         for listener in tuple(listeners):
             try:
                 listener()
-            except Exception:  # noqa: BLE001 - one HA entity must not break the push loop
-                _LOGGER.exception("runtime_listener_failed")
+            except Exception as err:  # noqa: BLE001 - one HA entity must not break the push loop
+                self._log_listener_failure(listener, err)
+
+    def _log_listener_failure(
+        self, listener: Callable[[], None], err: Exception
+    ) -> None:
+        """Log one traceback per kind of listener, error and interval, with a count."""
+        name = getattr(listener, "__qualname__", type(listener).__name__)
+        kind = f"{name}:{type(err).__name__}"
+        owner = getattr(listener, "__self__", None)
+        if owner is not None:
+            kind = f"{type(owner).__name__}.{kind}"
+        now = monotonic()
+        last, suppressed = self._listener_errors.get(kind, (None, 0))
+        if last is not None and now - last < _LISTENER_ERROR_LOG_INTERVAL:
+            self._listener_errors[kind] = (last, suppressed + 1)
+            return
+        self._listener_errors[kind] = (now, 0)
+        _LOGGER.exception(
+            "runtime_listener_failed%s",
+            f":suppressed_{suppressed}" if suppressed else "",
+        )
 
     def _remove_scoped_listener(
         self,
@@ -753,18 +844,23 @@ class SmartThingsWebRuntime:
 
     def _discard_unsubscribed_listener(self, listener: Callable[[], None]) -> None:
         """Drop queued callbacks only after their last subscription is removed."""
-        if listener in self.listeners:
+        if listener in self.listeners or listener in self.automation_listeners:
             return
         if any(listener in scoped for scoped in self.state_listeners.values()):
             return
         if any(listener in scoped for scoped in self.device_listeners.values()):
             return
         self._pending_listeners.discard(listener)
+        self._recent_state_listeners.discard(listener)
         self._cancel_empty_listener_flush()
 
     def _cancel_empty_listener_flush(self) -> None:
-        """Release a timer when no delayed listeners remain."""
-        if not self._pending_listeners and self._listener_flush_handle is not None:
+        """Release a timer when no delayed or recently called listeners remain."""
+        if (
+            not self._pending_listeners
+            and not self._recent_state_listeners
+            and self._listener_flush_handle is not None
+        ):
             self._listener_flush_handle.cancel()
             self._listener_flush_handle = None
 
@@ -2426,21 +2522,44 @@ GEOLOCATION_TRACKER_ATTRIBUTES = frozenset({
 })
 
 
+@dataclass(frozen=True)
+class PrimaryDomainOwnership:
+    """Which rich domains a device has; the same answer for each of its states."""
+
+    media: bool
+    fan: bool
+    cover: bool
+    climate: bool
+
+
+def primary_domain_ownership(device: BridgeDevice) -> PrimaryDomainOwnership:
+    """Classify one device once before looking at all of its states."""
+    return PrimaryDomainOwnership(
+        media=is_media_device(device),
+        fan=is_fan_device(device),
+        cover=is_cover_device(device),
+        climate=is_climate_device(device),
+    )
+
+
 def sensor_state_owned_by_primary_domain(
-    device: BridgeDevice, state: BridgeState
+    device: BridgeDevice,
+    state: BridgeState,
+    ownership: PrimaryDomainOwnership | None = None,
 ) -> bool:
     """Avoid raw sensor duplicates when an official-style rich domain owns a state."""
+    owner = ownership if ownership is not None else primary_domain_ownership(device)
     attribute = state.attribute
     if state.capability_role == "geolocation" and attribute in GEOLOCATION_TRACKER_ATTRIBUTES:
         # Coordinates belong to the device_tracker, never to raw sensors.
         return True
-    if is_media_device(device) and attribute in MEDIA_ATTRIBUTES:
+    if owner.media and attribute in MEDIA_ATTRIBUTES:
         return True
-    if is_fan_device(device) and attribute in FAN_ATTRIBUTES | {"level", "percent"}:
+    if owner.fan and (attribute in FAN_ATTRIBUTES or attribute in {"level", "percent"}):
         return True
-    if is_cover_device(device) and attribute in COVER_ATTRIBUTES:
+    if owner.cover and attribute in COVER_ATTRIBUTES:
         return True
-    if is_climate_device(device) and attribute in {
+    if owner.climate and attribute in {
         "coolingSetpoint",
         "heatingSetpoint",
         "supportedThermostatModes",
@@ -2448,7 +2567,7 @@ def sensor_state_owned_by_primary_domain(
         "thermostatMode",
     }:
         return True
-    if attribute in {"mute", "volume"} and not is_media_device(device):
+    if attribute in {"mute", "volume"} and not owner.media:
         return False
     if number_control_for_state(device, state) is not None:
         return True
@@ -3074,7 +3193,28 @@ def _state_event_needs_inventory(
     return is_state and device is None
 
 
+def _carry_over_device(device: BridgeDevice) -> BridgeDevice:
+    """Copy one kept device; its state and control objects are never edited in place."""
+    return replace(device, states=dict(device.states), controls=dict(device.controls))
+
+
+def _copy_state(state: BridgeState) -> BridgeState:
+    """Copy one state; only a list or object value needs a deep copy."""
+    value = state.value
+    if value is None or isinstance(value, (str, int, float)):
+        return replace(state)
+    return replace(state, value=deepcopy(value))
+
+
+def _keep_equal(present: Any, candidate: Any) -> Any:
+    """Keep the stored object when nothing changed, else copy the new one."""
+    return present if candidate == present else deepcopy(candidate)
+
+
 def _state_is_newer(candidate: BridgeState, current: BridgeState) -> bool:
+    if candidate.updated_at is not None and candidate.updated_at == current.updated_at:
+        # Same text: newer only when the stored time was never a valid one.
+        return _timestamp(current.updated_at) is None
     candidate_time = _timestamp(candidate.updated_at)
     current_time = _timestamp(current.updated_at)
     if current_time is None:
@@ -3106,6 +3246,8 @@ def _inventory_visible_changes(
         for state_key in all_state_keys:
             left = before.states.get(state_key)
             right = after.states.get(state_key)
+            if left is right:
+                continue
             if left is None or right is None or not _inventory_state_equal(left, right):
                 changed_device_ids.add(device_id)
                 changed_state_keys.add((device_id, state_key))
@@ -3121,7 +3263,7 @@ def _inventory_state_equal(left: BridgeState, right: BridgeState) -> bool:
     """Ignore timestamp churn except where time is part of entity semantics."""
     if not _state_payload_equal(left, right):
         return False
-    if left.attribute in EVENT_ATTRIBUTES | {"signalMetrics"}:
+    if left.attribute == "signalMetrics" or left.attribute in EVENT_ATTRIBUTES:
         return _timestamp(left.updated_at) == _timestamp(right.updated_at)
     return True
 
@@ -3136,7 +3278,7 @@ def _device_visible_payload(device: BridgeDevice) -> tuple[Any, ...]:
         device.device_type,
         device.online,
         device.presentation,
-        tuple((key, device.controls[key]) for key in sorted(device.controls)),
+        device.controls,
         device.commands,
         device.command_omissions,
         device.advanced,
@@ -3148,7 +3290,14 @@ def _inventory_discovery_payload_equal(
     right: BridgeInventory,
 ) -> bool:
     """Compare only structure and metadata consumed by global discovery."""
-    return _inventory_discovery_payload(left) == _inventory_discovery_payload(right)
+    return (
+        left.devices.keys() == right.devices.keys()
+        and _inventory_discovery_payload(left) == _inventory_discovery_payload(right)
+        and all(
+            _device_discovery_equal(left.devices[device_id], device)
+            for device_id, device in right.devices.items()
+        )
+    )
 
 
 def _inventory_discovery_payload(inventory: BridgeInventory) -> tuple[Any, ...]:
@@ -3165,10 +3314,6 @@ def _inventory_discovery_payload(inventory: BridgeInventory) -> tuple[Any, ...]:
         )
         for scene_id, scene in sorted(inventory.scenes.items())
     )
-    devices = tuple(
-        (device_id, _device_discovery_payload(device))
-        for device_id, device in sorted(inventory.devices.items())
-    )
     return (
         inventory.ready,
         inventory.bridge_version,
@@ -3176,9 +3321,27 @@ def _inventory_discovery_payload(inventory: BridgeInventory) -> tuple[Any, ...]:
         locations,
         rooms,
         scenes,
-        devices,
         tuple(sorted(inventory.device_aliases.items())),
-        tuple(sorted(inventory.location_automations.items())),
+        tuple(
+            _location_automation_discovery_payload(item)
+            for _location_id, item in sorted(inventory.location_automations.items())
+        ),
+    )
+
+
+def _location_automation_discovery_payload(
+    automation: BridgeLocationAutomation,
+) -> tuple[Any, ...]:
+    """Return which mode and rule entities exist, not their current values."""
+    return (
+        automation.location_id,
+        None
+        if automation.modes is None
+        else tuple((mode.mode_id, mode.name, mode.label) for mode in automation.modes),
+        automation.can_set_mode,
+        None
+        if automation.rules is None
+        else tuple((rule.rule_id, rule.name) for rule in automation.rules),
     )
 
 
@@ -3190,8 +3353,18 @@ def _location_discovery_payload(
     return location, None
 
 
-def _device_discovery_payload(device: BridgeDevice) -> tuple[Any, ...]:
-    states = tuple(
+def _device_discovery_equal(before: BridgeDevice, after: BridgeDevice) -> bool:
+    if _device_discovery_metadata(before) != _device_discovery_metadata(after):
+        return False
+    if before.states.keys() == after.states.keys() and all(
+        after.states[key] is state for key, state in before.states.items()
+    ):
+        return True
+    return _device_discovery_states(before) == _device_discovery_states(after)
+
+
+def _device_discovery_states(device: BridgeDevice) -> tuple[Any, ...]:
+    return tuple(
         sorted(
             (
                 state.component,
@@ -3205,9 +3378,9 @@ def _device_discovery_payload(device: BridgeDevice) -> tuple[Any, ...]:
             for state in device.states.values()
         )
     )
-    controls = tuple(
-        (key, device.controls[key]) for key in sorted(device.controls)
-    )
+
+
+def _device_discovery_metadata(device: BridgeDevice) -> tuple[Any, ...]:
     return (
         device.location_id,
         device.room_id,
@@ -3215,8 +3388,7 @@ def _device_discovery_payload(device: BridgeDevice) -> tuple[Any, ...]:
         device.name,
         device.device_type,
         device.presentation,
-        states,
-        controls,
+        device.controls,
         device.commands,
         device.command_omissions,
         device.advanced,
@@ -3241,7 +3413,7 @@ def _merge_device_aliases(
     authoritative: bool,
 ) -> dict[str, str]:
     """Retain only aliases whose source is hidden and canonical target exists."""
-    merged = deepcopy(latest) if authoritative else {**current, **latest}
+    merged = latest if authoritative else {**current, **latest}
     return {
         alias: canonical
         for alias, canonical in merged.items()
@@ -3253,7 +3425,7 @@ def _merge_locations(
     current: dict[str, BridgeLocation | str],
     latest: dict[str, BridgeLocation | str],
 ) -> dict[str, BridgeLocation | str]:
-    merged = deepcopy(current)
+    merged = dict(current)
     for location_id, candidate in latest.items():
         present = merged.get(location_id)
         if (
@@ -3312,7 +3484,7 @@ def location_automation(
 def _merge_scenes(
     current: dict[str, BridgeScene], latest: dict[str, BridgeScene]
 ) -> dict[str, BridgeScene]:
-    merged = deepcopy(current)
+    merged = dict(current)
     for scene_id, candidate in latest.items():
         present = merged.get(scene_id)
         if present is None or _metadata_is_newer(candidate.updated_at, present.updated_at):

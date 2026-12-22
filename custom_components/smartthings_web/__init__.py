@@ -64,6 +64,7 @@ from .models import (
     secondary_switch_name_overrides,
     select_controls,
     sensor_state_allowed,
+    primary_domain_ownership,
     sensor_state_owned_by_primary_domain,
     state_has_entity_value,
     switch_name_overrides,
@@ -87,7 +88,11 @@ from .naming import (
 _LOGGER = logging.getLogger(__name__)
 
 _EVENT_RECONNECT_MIN_DELAY = 1.0
-_EVENT_RECONNECT_MAX_DELAY = 60.0
+# The Bridge is on the local network and usually returns within a minute (an
+# add-on update or restart), so a long wait only keeps entities out of date.
+_EVENT_RECONNECT_MAX_DELAY = 15.0
+# An unexpected error logs a traceback each time, so it backs off further.
+_EVENT_FAILURE_MAX_DELAY = 60.0
 _ENTITY_ID_STORE_VERSION = 1
 _ENTITY_ID_STORE_DELAY = 10
 
@@ -498,16 +503,16 @@ async def _event_loop(
             entry.async_start_reauth(hass)
             return
         except BridgeClientError:
-            await asyncio.sleep(reconnect_delay)
+            await asyncio.sleep(min(reconnect_delay, _EVENT_RECONNECT_MAX_DELAY))
             reconnect_delay = min(reconnect_delay * 2, _EVENT_RECONNECT_MAX_DELAY)
         except asyncio.CancelledError:
             raise
         except Exception:
             _LOGGER.exception("smartthings_web_event_loop_failed")
             await asyncio.sleep(max(reconnect_delay, 0.25))
-            reconnect_delay = min(reconnect_delay * 2, _EVENT_RECONNECT_MAX_DELAY)
+            reconnect_delay = min(reconnect_delay * 2, _EVENT_FAILURE_MAX_DELAY)
         else:
-            await asyncio.sleep(reconnect_delay)
+            await asyncio.sleep(min(reconnect_delay, _EVENT_RECONNECT_MAX_DELAY))
             reconnect_delay = min(reconnect_delay * 2, _EVENT_RECONNECT_MAX_DELAY)
 
 
@@ -635,7 +640,11 @@ def _migrate_entity_registry(
         firmware_keys = {state.key for state in firmware.values()}
         for state in firmware.values():
             stale_firmware_sensor_ids.add(entity_unique_id(device.device_id, state))
+        ownership = primary_domain_ownership(device)
         for state in device.states.values():
+            owned_by_primary_domain = sensor_state_owned_by_primary_domain(
+                device, state, ownership
+            )
             # Same rule as the sensor platform: firmware-named attributes are
             # only firmware when they belong to a coherent firmware group.
             # Otherwise the platform creates them and removing them here made
@@ -646,13 +655,13 @@ def _migrate_entity_registry(
                     state.attribute,
                     firmware=state.key in firmware_keys,
                     image_device=image_device,
-                    primary_domain=sensor_state_owned_by_primary_domain(device, state),
+                    primary_domain=owned_by_primary_domain,
                 )
             ):
                 stale_firmware_sensor_ids.add(entity_unique_id(device.device_id, state))
             if state.attribute == "button":
                 stale_event_sensor_ids.add(entity_unique_id(device.device_id, state))
-            if sensor_state_owned_by_primary_domain(device, state):
+            if owned_by_primary_domain:
                 stale_primary_sensor_ids.add(entity_unique_id(device.device_id, state))
             if (
                 not state_has_entity_value(state)
@@ -660,7 +669,7 @@ def _migrate_entity_registry(
                     state.attribute,
                     firmware=state.attribute in FIRMWARE_ATTRIBUTES,
                     image_device=image_device,
-                    primary_domain=sensor_state_owned_by_primary_domain(device, state),
+                    primary_domain=owned_by_primary_domain,
                 )
             ):
                 stale_null_sensor_ids.add(entity_unique_id(device.device_id, state))

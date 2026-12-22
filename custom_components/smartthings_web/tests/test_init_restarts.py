@@ -152,7 +152,7 @@ def build_inventory(names: dict[str, str] | None = None) -> BridgeInventory:
         controls=(toggle, speed))
     add("dev_lamp", "Geosil Jomyeong", "room_1", state("main", "switch", "on"), controls=(toggle,))
     return BridgeInventory(
-        1, True, "1.8.94", "7", {"loc_001": "Home"},
+        1, True, "1.8.95", "7", {"loc_001": "Home"},
         {"room_1": ("loc_001", "Geosil"), "room_2": ("loc_001", "Jubang")}, devices,
     )
 

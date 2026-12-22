@@ -23,7 +23,8 @@ describe("readBridgeConfig", () => {
       keepSignedInEnabled: true,
       findGeolocationEnabled: true,
       findGeolocationIntervalMs: 300_000,
-      locationAutomationEnabled: true
+      locationAutomationEnabled: true,
+      logLevel: "info"
     });
   });
 
@@ -75,7 +76,8 @@ describe("readBridgeConfig", () => {
       { STW_FIND_GEOLOCATION_ENABLED: "yes" },
       { STW_FIND_GEOLOCATION_INTERVAL_SECONDS: "60" },
       { STW_FIND_GEOLOCATION_INTERVAL_SECONDS: "3601" },
-      { STW_DEBUG_PROTOCOL_LOGGING: "yes" }
+      { STW_DEBUG_PROTOCOL_LOGGING: "yes" },
+      { STW_LOG_LEVEL: "verbose" }
     ]) {
       expect(() => readBridgeConfig(env)).toThrow(/invalid bridge config/i);
     }
@@ -103,7 +105,8 @@ describe("readBridgeConfig", () => {
         debug_protocol_logging: true,
         find_geolocation_enabled: false,
         find_geolocation_interval: 900,
-        location_automation_enabled: false
+        location_automation_enabled: false,
+        log_level: "warning"
       })
     );
     try {
@@ -115,7 +118,8 @@ describe("readBridgeConfig", () => {
         debugProtocolLogging: true,
         findGeolocationEnabled: false,
         findGeolocationIntervalMs: 900_000,
-        locationAutomationEnabled: false
+        locationAutomationEnabled: false,
+        logLevel: "warning"
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

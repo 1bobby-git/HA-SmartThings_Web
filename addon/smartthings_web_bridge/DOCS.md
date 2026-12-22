@@ -1,3 +1,9 @@
+## 1.8.95 로그 수준과 저장 간격
+
+- `log_level`: `info`(기본값)는 지금까지와 같은 로그를 남깁니다. `warning`은 정보 로그를 숨기고, `error`는 오류만 남깁니다. `trace`와 `debug`는 `info`와 같습니다. 문제를 신고할 때는 `info`로 두고 앱을 재시작한 뒤의 로그가 필요합니다.
+- 상태값만 바뀌면 기기 목록 캐시를 최대 1분에 한 번 저장합니다. 기기, 방, 장면, 연결 상태가 바뀌면 5초 안에 저장하고, 앱을 정상 종료하면 남은 변화를 바로 저장합니다. 이 캐시는 앱이 시작할 때만 읽으며, 첫 동기화에서 실제 상태로 바로잡힙니다.
+- `inventory_persist_timing`과 `device_store_persist_failed`는 10분에 한 번만 남고, 그 사이 생략한 횟수가 `suppressed`로 붙습니다.
+
 ## 1.8.37 로그인 세션 백업
 
 Bridge와 HA 통합을 1.8.37으로 함께 업데이트하고 Bridge 앱을 재시작하세요. 기존 `/data/chromium-profile`을 우선 사용하며, 인증된 SmartThings 위치 페이지가 없거나 보호된 probe가 재인증을 요구할 때만 bridge-secret으로 암호화한 `/data/session-state.json` 보조 사본을 사용합니다. 복원 후 protected GET이 성공한 경우에만 세션을 계속 사용하고, 실패하면 원래 로그인/MFA 흐름을 유지합니다.

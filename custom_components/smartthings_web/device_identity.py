@@ -25,7 +25,7 @@ def canonicalize_duplicate_devices(
     devices: dict[str, BridgeDevice],
 ) -> CanonicalizedDevices:
     """Merge only an unambiguous same-owner Cloud/Local child pair."""
-    result = deepcopy(devices)
+    result = dict(devices)
     aliases: dict[str, str] = {}
     groups: dict[
         tuple[str, str | None, str, str | None, str], list[BridgeDevice]

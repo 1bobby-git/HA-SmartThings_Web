@@ -20,7 +20,8 @@ describe("runtime hardening", () => {
   test("starts reauthentication and stops the stale event loop on token rejection", () => {
     const integration = readText("custom_components/smartthings_web/__init__.py");
     expect(integration).toContain("_EVENT_RECONNECT_MIN_DELAY = 1.0");
-    expect(integration).toContain("_EVENT_RECONNECT_MAX_DELAY = 60.0");
+    expect(integration).toContain("_EVENT_RECONNECT_MAX_DELAY = 15.0");
+    expect(integration).toContain("_EVENT_FAILURE_MAX_DELAY = 60.0");
     expect(integration).toContain("entry.async_start_reauth(hass)");
     expect(integration).toContain("if hass is None:");
     expect(integration).toContain("entry.async_start_reauth(hass)");

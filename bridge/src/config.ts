@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import { BRIDGE_LOG_LEVELS, type BridgeLogLevel } from "./logging.js";
+
 export interface BridgeConfig {
   dataDir: string;
   host: string;
@@ -17,6 +19,7 @@ export interface BridgeConfig {
   findGeolocationEnabled?: boolean;
   findGeolocationIntervalMs?: number;
   locationAutomationEnabled?: boolean;
+  logLevel?: BridgeLogLevel;
 }
 
 export function readBridgeConfig(
@@ -82,7 +85,8 @@ export function readBridgeConfig(
     debugProtocolLogging: parseBoolean(
       env.STW_DEBUG_PROTOCOL_LOGGING ?? String(options.debug_protocol_logging ?? false),
       "STW_DEBUG_PROTOCOL_LOGGING"
-    )
+    ),
+    logLevel: parseLogLevel(env.STW_LOG_LEVEL ?? String(options.log_level ?? "info"))
   };
 }
 
@@ -111,6 +115,14 @@ function isNodeErrorCode(error: unknown, code: string): error is NodeJS.ErrnoExc
     error !== null &&
     "code" in error &&
     error.code === code
+  );
+}
+
+function parseLogLevel(value: string): BridgeLogLevel {
+  const level = BRIDGE_LOG_LEVELS.find((candidate) => candidate === value);
+  if (level) return level;
+  throw new Error(
+    `invalid bridge config: STW_LOG_LEVEL must be one of ${BRIDGE_LOG_LEVELS.join(", ")}`
   );
 }
 

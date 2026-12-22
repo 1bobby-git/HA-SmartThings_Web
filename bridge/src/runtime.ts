@@ -49,10 +49,12 @@ import {
 } from "./browser/persistent-context.js";
 import { isProbeBrowserIsolated } from "./browser/probe-browser-isolation.js";
 import type { BridgeConfig } from "./config.js";
+import { LogThrottle } from "./logging.js";
 import {
   PhysicalActionCorrelationProbe,
   type ProbeRuntimeEvidence
 } from "./inspector/physical-action-correlation-probe.js";
+import { IdentifierAliasMemo } from "./security/alias-memo.js";
 import { SqliteAliasStore } from "./security/alias-store.js";
 import { VolatileIdentifierMap } from "./security/volatile-identifier-map.js";
 import { bootstrapDataPaths } from "./security/data-paths.js";
@@ -128,9 +130,10 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.94";
+const bridgeVersion = "1.8.95";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
+const PERSIST_LOG_INTERVAL_MS = 10 * 60_000;
 const PROFILE_MAINTENANCE_REQUIRED_FILE = ".profile-maintenance-required";
 const PROFILE_MAINTENANCE_FAILED_FILE = ".profile-maintenance-failed";
 const PROFILE_MAINTENANCE_WAIT_TIMEOUT_MS = 210_000;
@@ -194,19 +197,33 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
   let commandQuietUntilMs = 0;
   const commandWorkBusy = () => status.getSnapshot().pendingCommandCount > 0 ||
     performance.now() < commandQuietUntilMs;
+  // Slow storage reports the same thing on every save; one line per interval is enough.
+  const persistTimingLog = new LogThrottle(PERSIST_LOG_INTERVAL_MS);
+  const persistFailureLog = new LogThrottle(PERSIST_LOG_INTERVAL_MS);
+  const stateTokenAliases = new IdentifierAliasMemo((value) =>
+    aliases.alias("identifier", aliases.alias("identifier", value)));
+  const identifierAliases = new IdentifierAliasMemo((value) => aliases.alias("identifier", value));
   const devices = new DeviceStore({
     backgroundPersistence: true,
     deferPersistenceWhile: commandWorkBusy,
     onPersistenceTiming: (event) => {
-      if (event.totalMs >= 50 || event.deferredMs > 0 || event.outcome === "failed") {
-        log.info(`inventory_persist_timing:${JSON.stringify(event)}`);
-      }
+      if (event.totalMs < 50 && event.deferredMs <= 0 && event.outcome !== "failed") return;
+      const suppressed = persistTimingLog.take();
+      if (suppressed === undefined) return;
+      log.info(`inventory_persist_timing:${JSON.stringify({
+        ...event,
+        ...(suppressed > 0 ? { suppressed } : {})
+      })}`);
     },
     sqlitePath: paths.sqlitePath,
-    onPersistenceError: () => log.warn("device_store_persist_failed"),
-    normalizeStateToken: (value) =>
-      aliases.alias("identifier", aliases.alias("identifier", value)),
-    normalizeAdvancedAlias: (kind, value) => aliases.alias(kind, value),
+    onPersistenceError: () => {
+      const suppressed = persistFailureLog.take();
+      if (suppressed === undefined) return;
+      log.warn(`device_store_persist_failed${suppressed > 0 ? `:suppressed_${suppressed}` : ""}`);
+    },
+    normalizeStateToken: (value) => stateTokenAliases.get(value),
+    normalizeAdvancedAlias: (kind, value) =>
+      kind === "identifier" ? identifierAliases.get(value) : aliases.alias(kind, value),
     identifierRole: (value) => volatileIdentifiers.semanticIdentifierRole(value)
   });
   status.update({ observedDeviceCount: devices.snapshot().devices.length });
@@ -624,6 +641,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
     );
   const detailDiscovery = new DeviceDetailDiscovery({
     inventory: () => devices.snapshot(),
+    revision: () => devices.topologyRevision(),
     inspector: legacyCommandExecutor,
     resolveCameraImageUrl: (deviceId) => cameraImages.thumbnailRequestUrl(deviceId),
     exhaustionStore: new FileDetailDiscoveryStore(paths.dataDir),

@@ -5426,6 +5426,46 @@ class ControlPlaneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delays, [1.0, 2.0, 4.0])
         self.assertEqual(runtime.client.inventory_calls, 4)
 
+    async def _reconnect_delays(self, error: Exception, attempts: int, then: Exception | None = None) -> list[float]:
+        delays: list[float] = []
+
+        class Client:
+            async def async_get_inventory(self) -> object:
+                if len(delays) >= attempts:
+                    if then is None or len(delays) > attempts:
+                        raise integration.asyncio.CancelledError
+                    raise then
+                raise error
+
+        async def fake_sleep(seconds: float) -> None:
+            delays.append(seconds)
+
+        runtime = SimpleNamespace(client=Client(), apply_reconnect_inventory=lambda _latest: True)
+        original_sleep = integration.asyncio.sleep
+        integration.asyncio.sleep = fake_sleep
+        try:
+            with self.assertRaises(integration.asyncio.CancelledError):
+                await _event_loop(SimpleNamespace(runtime_data=runtime))
+        finally:
+            integration.asyncio.sleep = original_sleep
+        return delays
+
+    async def test_event_loop_never_waits_longer_than_fifteen_seconds_for_the_bridge(self) -> None:
+        delays = await self._reconnect_delays(integration.BridgeClientError("bridge_request_failed"), 7)
+        self.assertEqual(delays, [1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0])
+
+    async def test_event_loop_backs_off_further_on_unexpected_errors(self) -> None:
+        with self.assertLogs(level="ERROR"):
+            delays = await self._reconnect_delays(RuntimeError("unexpected"), 8)
+        self.assertEqual(delays, [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0])
+
+    async def test_event_loop_returns_to_the_short_wait_once_the_bridge_is_the_problem(self) -> None:
+        with self.assertLogs(level="ERROR"):
+            delays = await self._reconnect_delays(
+                RuntimeError("unexpected"), 7, integration.BridgeClientError("bridge_request_failed")
+            )
+        self.assertEqual(delays[-2:], [60.0, 15.0])
+
 
 class FakeHealthClient:
     """Minimal async health client."""

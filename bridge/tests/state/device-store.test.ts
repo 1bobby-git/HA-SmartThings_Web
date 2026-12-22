@@ -3110,6 +3110,39 @@ describe("DeviceStore", () => {
     ]);
   });
 
+  test("forgets the oldest unanswered snapshot request instead of keeping every one", () => {
+    const store = new DeviceStore();
+    const answer = (ackId: number) => receivedFrame(`43${ackId}${JSON.stringify([
+      null, { data: [detailSwatch("BUTTON", "button", { swatchId: "identifier_button001", label: "Refresh", command: "refresh" })] }
+    ])}`, "detail");
+    for (let ackId = 1; ackId <= 1_001; ackId += 1) {
+      store.observe(sentFrame(`42${ackId}["get","api/device","identifier_rawdevice",{}]`, "detail"));
+    }
+
+    store.observe(answer(1));
+    expect(store.snapshot().devices).toEqual([]);
+    store.observe(answer(2));
+    expect(store.snapshot().devices[0]?.controls).toHaveLength(1);
+  });
+
+  test("moves the topology revision for inventory changes only", () => {
+    const store = new DeviceStore();
+    const push = (id: string, value: string, second: number) => store.observe(receivedFrame(
+      `42${JSON.stringify(["api/subscription DEVICE_EVENT", { data: { event_type: "DEVICE_EVENT", device_event: {
+        event_id: id, event_time: `2026-12-20T00:00:0${second}Z`, device_id: "dev_001", location_id: "loc_001",
+        component: "main", capability: "switch", attribute: "switch", value, state_change: true } } }])}`));
+    observeDeviceSnapshot(store, { deviceId: "dev_001", locationId: "loc_001", deviceName: "Light" });
+    push("event_revision_001", "on", 1);
+    const revision = store.topologyRevision();
+    push("event_revision_002", "off", 2);
+    expect(store.topologyRevision()).toBe(revision);
+    observeDeviceSnapshot(store, { deviceId: "dev_001", locationId: "loc_001", deviceName: "Desk light" });
+    expect(store.topologyRevision()).toBeGreaterThan(revision);
+    const renamed = store.topologyRevision();
+    store.reset();
+    expect(store.topologyRevision()).toBeGreaterThan(renamed);
+  });
+
   test("promotes VALUE detail swatches into normalized device states", () => {
     const store = new DeviceStore();
 

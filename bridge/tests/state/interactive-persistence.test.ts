@@ -92,3 +92,82 @@ describe("Bounded interaction-aware inventory durability", () => {
     expect(f.persisted().devices[0].states[0].value).toBe(97);
   });
 });
+
+describe("State pushes rewrite the inventory cache at most once a minute", () => {
+  let clock = 0;
+  function pushed(f: ReturnType<typeof fixture>, level: number, deviceId = "dev_001"): void {
+    clock += 1;
+    const frame = `42${JSON.stringify(["api/subscription DEVICE_EVENT", { data: { event_type: "DEVICE_EVENT",
+      device_event: { event_id: `event_push_${clock}`, device_id: deviceId, location_id: "loc_001",
+        event_time: new Date(Date.UTC(2026, 11, 20, 1) + clock * 1_000).toISOString(), component: "main",
+        capability: "switchLevel", attribute: "level", value: level, state_change: true } } }])}`;
+    f.store.observe({
+      __sanitized: true, source: "playwright-websocket-frame", receivedAt: "2026-12-20T00:00:00.000Z",
+      payload: { direction: "received", frame: { payload: frame, truncated: false } }, payloadHash: "fixture"
+    });
+  }
+  const level = (f: ReturnType<typeof fixture>) => f.persisted()?.devices
+    .find((device: { id: string }) => device.id === "dev_001")?.states[0].value;
+  const writes = (f: ReturnType<typeof fixture>) => f.timing.mock.calls.length;
+
+  test("a sensor that reports every second causes one write a minute, not twelve", async () => {
+    const f = fixture(); f.update(10);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(writes(f)).toBe(1);
+    const events = vi.fn(); f.store.subscribe(events);
+    for (let second = 0; second < 180; second += 1) {
+      pushed(f, 20 + second);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    // Every push still reaches the listeners at once.
+    expect(events).toHaveBeenCalledTimes(180);
+    expect(writes(f)).toBe(4);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(level(f)).toBe(199);
+    const settled = writes(f);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(writes(f)).toBe(settled);
+  });
+
+  test("a change after a quiet minute is saved after five seconds as before", async () => {
+    const f = fixture(); f.update(10);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    pushed(f, 55);
+    await vi.advanceTimersByTimeAsync(4_999); expect(level(f)).toBe(10);
+    await vi.advanceTimersByTimeAsync(1); expect(level(f)).toBe(55);
+  });
+
+  test("a structural change pulls a waiting state save forward to five seconds", async () => {
+    const f = fixture(); f.update(10);
+    await vi.advanceTimersByTimeAsync(5_000);
+    pushed(f, 41);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(level(f)).toBe(10);
+    pushed(f, 1, "dev_002");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.persisted().devices.map((device: { id: string }) => device.id)).toEqual(["dev_001", "dev_002"]);
+    expect(level(f)).toBe(41);
+    expect(writes(f)).toBe(2);
+  });
+
+  test("shutdown saves a state change that was still waiting", async () => {
+    const f = fixture(); f.update(10);
+    await vi.advanceTimersByTimeAsync(5_000);
+    pushed(f, 77);
+    f.close();
+    expect(level(f)).toBe(77);
+  });
+
+  test("a failed state save is retried after five seconds, not after a minute", async () => {
+    const f = fixture(); f.update(10);
+    await vi.advanceTimersByTimeAsync(5_000);
+    pushed(f, 60);
+    f.db.exec("BEGIN IMMEDIATE");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.failed).toHaveBeenCalled();
+    f.db.exec("ROLLBACK");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(level(f)).toBe(60);
+  });
+});

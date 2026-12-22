@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from ipaddress import ip_address
@@ -237,7 +238,10 @@ class SmartThingsWebBridgeClient:
 
     async def async_get_inventory(self) -> BridgeInventory:
         """Fetch the current full inventory."""
-        return parse_inventory(await self._request_json("GET", "/api/v1/inventory", auth=True))
+        raw = await self._request_json("GET", "/api/v1/inventory", auth=True)
+        # Thousands of states take long enough to parse to hold up every other
+        # integration, so this pure function runs beside the event loop.
+        return await asyncio.get_running_loop().run_in_executor(None, parse_inventory, raw)
 
     async def async_list_commands(self, device_id: str) -> BridgeCommandCatalog:
         """Fetch the safe Advanced command catalog for one device alias."""

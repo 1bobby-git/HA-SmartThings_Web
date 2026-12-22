@@ -144,22 +144,21 @@ export class EventDeduplicator {
     return toResult(entry, false);
   }
 
+  /**
+   * Every entry is inserted once, so the map is already ordered by first sighting:
+   * stop at the first live entry instead of walking the whole journal per event.
+   * After a backwards clock step an entry can outlive its TTL until the clock
+   * catches up or the cap evicts it; that only keeps suppressing the same event.
+   */
   #prune(now: number): void {
     for (const [key, entry] of this.#seen) {
-      if (now - entry.firstSeenAtMs >= this.#ttlMs) {
-        this.#seen.delete(key);
-      }
+      if (now - entry.firstSeenAtMs < this.#ttlMs) return;
+      this.#seen.delete(key);
     }
   }
 
   #oldestKey(): string | undefined {
-    let oldest: [string, SeenEvent] | undefined;
-    for (const entry of this.#seen) {
-      if (!oldest || entry[1].firstSeenAtMs < oldest[1].firstSeenAtMs) {
-        oldest = entry;
-      }
-    }
-    return oldest?.[0];
+    return this.#seen.keys().next().value;
   }
 }
 

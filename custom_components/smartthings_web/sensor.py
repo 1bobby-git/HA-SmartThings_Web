@@ -34,6 +34,7 @@ from .models import (
     sensor_extra_attributes,
     sensor_native_value,
     sensor_state_allowed,
+    primary_domain_ownership,
     sensor_state_owned_by_primary_domain,
     state_has_entity_value,
     signal_metrics_native_value,
@@ -233,6 +234,7 @@ async def async_setup_entry(
                 continue
             image_device = is_image_device(device)
             firmware_keys = {item.key for item in firmware_states(device).values()}
+            ownership = primary_domain_ownership(device)
             candidates: list[tuple[BridgeState, SensorDescription, str | None]] = []
             for state in device.states.values():
                 if not state_has_entity_value(state):
@@ -243,7 +245,9 @@ async def async_setup_entry(
                     state.attribute,
                     firmware=state.key in firmware_keys,
                     image_device=image_device,
-                    primary_domain=sensor_state_owned_by_primary_domain(device, state),
+                    primary_domain=sensor_state_owned_by_primary_domain(
+                        device, state, ownership
+                    ),
                 ):
                     continue
                 vehicle = vehicle_sensor_for_state(state)

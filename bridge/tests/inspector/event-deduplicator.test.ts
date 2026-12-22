@@ -120,4 +120,70 @@ describe("EventDeduplicator", () => {
 
     expect(dedupe.size).toBe(2);
   });
+
+  test("drops the oldest events first, by first sighting, when the journal is full", () => {
+    let now = 0;
+    const dedupe = new EventDeduplicator({ ttlMs: 60_000, maxEntries: 3, now: () => now });
+    for (const eventId of ["evt_001", "evt_002", "evt_003"]) {
+      now += 1;
+      dedupe.observe({ eventId });
+    }
+    now += 1;
+    // A repeat does not make the event younger.
+    expect(dedupe.observe({ eventId: "evt_001" })).toMatchObject({ duplicate: true, occurrence: 2 });
+    dedupe.observe({ eventId: "evt_004" });
+    expect(dedupe.size).toBe(3);
+    expect(dedupe.observe({ eventId: "evt_002" }).duplicate).toBe(true);
+    expect(dedupe.observe({ eventId: "evt_003" }).duplicate).toBe(true);
+    expect(dedupe.observe({ eventId: "evt_001" }).duplicate).toBe(false);
+  });
+
+  test("expires exactly the entries whose TTL passed", () => {
+    let now = 0;
+    const dedupe = new EventDeduplicator({ ttlMs: 100, maxEntries: 1_000, now: () => now });
+    for (let index = 0; index < 50; index += 1) {
+      now = index;
+      dedupe.observe({ eventId: `evt_${index}` });
+    }
+    now = 124;
+    expect(dedupe.observe({ eventId: "evt_25" }).duplicate).toBe(true);
+    expect(dedupe.size).toBe(25);
+    expect(dedupe.observe({ eventId: "evt_24" }).duplicate).toBe(false);
+  });
+
+  test("a backwards clock step never reports a known event as new", () => {
+    let now = 1_000_000;
+    const dedupe = new EventDeduplicator({ ttlMs: 1_000, maxEntries: 100, now: () => now });
+    dedupe.observe({ eventId: "evt_001" });
+    now -= 500_000;
+    dedupe.observe({ eventId: "evt_002" });
+    now += 900;
+    expect(dedupe.observe({ eventId: "evt_001" }).duplicate).toBe(true);
+    expect(dedupe.observe({ eventId: "evt_002" }).duplicate).toBe(true);
+  });
+
+  test("does not walk a full journal for every event", () => {
+    let now = 0;
+    const dedupe = new EventDeduplicator({ ttlMs: 600_000, maxEntries: 100_000, now: () => now });
+    for (let index = 0; index < 20_000; index += 1) dedupe.observe({ eventId: `evt_${index}` });
+    const original = Map.prototype[Symbol.iterator];
+    let visited = 0;
+    Map.prototype[Symbol.iterator] = function (this: Map<unknown, unknown>) {
+      const iterator = original.call(this);
+      const next = iterator.next.bind(iterator);
+      iterator.next = () => { visited += 1; return next(); };
+      return iterator;
+    } as typeof original;
+    try {
+      for (let index = 0; index < 100; index += 1) {
+        now += 1;
+        dedupe.observe({ eventId: `evt_new_${index}` });
+      }
+    } finally {
+      Map.prototype[Symbol.iterator] = original;
+    }
+    expect(visited).toBeGreaterThan(0);
+    expect(visited).toBeLessThanOrEqual(200);
+    expect(dedupe.size).toBe(20_100);
+  });
 });

@@ -241,6 +241,13 @@ const INVENTORY_PERSIST_COALESCE_MS = 5_000;
 const INVENTORY_PERSIST_RETRY_MS = 5_000;
 const INVENTORY_PERSIST_BUSY_RECHECK_MS = 250;
 const INVENTORY_PERSIST_MAX_DEFERRAL_MS = 30_000;
+// The cache is only read at startup, where a reconcile corrects it. Sensor values
+// alone therefore rewrite the whole cache at most once a minute; anything that
+// changes devices, rooms, scenes or availability keeps the five-second path.
+const INVENTORY_PERSIST_STATE_INTERVAL_MS = 60_000;
+const MAX_PENDING_SNAPSHOT_REQUESTS = 1_000;
+
+type InventoryPersistKind = "structural" | "state";
 
 export interface InventoryPersistenceTiming {
   outcome: "persisted" | "unchanged" | "failed";
@@ -267,6 +274,7 @@ export class DeviceStore {
   readonly #devices = new Map<string, MutableDevice>();
   readonly #commandReadRevisions = new WeakMap<MutableDevice, number>();
   readonly #scenes = new Map<string, BridgeScene>();
+  #topologyRevision = 0;
   readonly #pending = new Map<string, PendingSnapshot>();
   readonly #listeners = new Set<Listener>();
   readonly #confirmationListeners = new Set<Listener>();
@@ -281,7 +289,10 @@ export class DeviceStore {
   readonly #db: DatabaseSync | undefined;
   readonly #onPersistenceError: (() => void) | undefined;
   #persistTimer: ReturnType<typeof setTimeout> | undefined;
+  #persistTimerDueAtMs = 0;
   #persistPending = false;
+  #persistStructuralPending = false;
+  #lastPersistedAtMs: number | undefined;
   #persistDeferredAtMs: number | undefined;
   readonly #deferPersistenceWhile: (() => boolean) | undefined;
   readonly #onPersistenceTiming: ((event: InventoryPersistenceTiming) => void) | undefined;
@@ -384,16 +395,16 @@ export class DeviceStore {
     if (frame.direction === "sent" && decoded.kind === "event") {
       const query = decoded.args[0];
       if (decoded.ackId !== undefined && decoded.eventName === "get" && query === "api/device") {
-        this.#pending.set(pendingKey(frame.connectionKey, decoded.ackId), { query: "api/device/details" });
+        this.#rememberPending(pendingKey(frame.connectionKey, decoded.ackId), { query: "api/device/details" });
       } else if (decoded.ackId !== undefined && decoded.eventName === "get" && query === "api/location") {
-        this.#pending.set(pendingKey(frame.connectionKey, decoded.ackId), { query: "api/location" });
+        this.#rememberPending(pendingKey(frame.connectionKey, decoded.ackId), { query: "api/location" });
       } else if (
           decoded.eventName === "find" &&
           decoded.ackId !== undefined &&
           typeof query === "string" &&
           SNAPSHOT_QUERIES.has(query as SnapshotQuery)
         ) {
-        this.#pending.set(pendingKey(frame.connectionKey, decoded.ackId), { query: query as SnapshotQuery });
+        this.#rememberPending(pendingKey(frame.connectionKey, decoded.ackId), { query: query as SnapshotQuery });
       }
       return;
     }
@@ -446,6 +457,16 @@ export class DeviceStore {
     }
   }
 
+  /** A request that is never acknowledged must not stay in memory for the whole session. */
+  #rememberPending(key: string, pending: PendingSnapshot): void {
+    while (this.#pending.size >= MAX_PENDING_SNAPSHOT_REQUESTS) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.#pending.delete(oldest);
+    }
+    this.#pending.set(key, pending);
+  }
+
   snapshot(): BridgeInventory {
     return {
       schemaVersion: 1,
@@ -482,7 +503,7 @@ export class DeviceStore {
       ...(device.healthUpdatedAt ? { healthUpdatedAt: device.healthUpdatedAt } : {}),
       ...(device.presentation ? { presentation: { ...device.presentation } } : {}),
       ...(device.advanced ? { advanced: cloneAdvancedMetadata(device.advanced) } : {}),
-      states: snapshotDeviceStates(device).sort(byState).map(cloneState),
+      states: sortedStateClones(snapshotDeviceStates(device)),
       ...(device.controls.size > 0
         ? { controls: [...device.controls.values()].sort(byId).map(cloneControl) }
         : {}),
@@ -538,7 +559,7 @@ export class DeviceStore {
   commandStates(deviceId: string, locationId: string): BridgeDeviceState[] {
     const device = this.#devices.get(deviceId);
     if (!device?.online || device.locationId !== locationId) return [];
-    return snapshotDeviceStates(device).sort(byState).map(cloneState);
+    return sortedStateClones(snapshotDeviceStates(device));
   }
 
   /** Exact state lookup for command confirmation; never expose mutable cache objects. */
@@ -555,6 +576,15 @@ export class DeviceStore {
 
   currentSequence(): number {
     return this.#sequence;
+  }
+
+  /**
+   * Moves whenever an inventory-wide change was published or the session restarted.
+   * Ordinary state pushes and availability deltas keep it, so idle background work
+   * can tell that there is nothing new to look at without cloning the inventory.
+   */
+  topologyRevision(): number {
+    return this.#topologyRevision;
   }
 
   capabilityVersion(
@@ -760,6 +790,7 @@ export class DeviceStore {
 
   reset(): void {
     this.#pending.clear();
+    this.#topologyRevision += 1;
     this.resetSnapshotSession();
   }
 
@@ -1403,7 +1434,7 @@ export class DeviceStore {
       });
     }
     if (semanticStateChanged || momentaryEvent || !wasOnline) {
-      this.#schedulePersist();
+      this.#schedulePersist(wasOnline && deviceWasKnown ? "state" : "structural");
     }
   }
 
@@ -1589,6 +1620,7 @@ export class DeviceStore {
   }
 
   #publish(event: BridgeDeviceStoreEvent): void {
+    if (event.type === "inventory" && event.change === undefined) this.#topologyRevision += 1;
     const listeners = new Set([
       ...this.#listeners,
       ...this.#confirmationListeners
@@ -1763,15 +1795,33 @@ export class DeviceStore {
     return livenessReconciled;
   }
 
-  #schedulePersist(): void {
+  #schedulePersist(kind: InventoryPersistKind = "structural"): void {
     if (!this.#db || this.#closed) return;
     this.#persistPending = true;
-    this.#armPersistTimer(INVENTORY_PERSIST_COALESCE_MS);
+    if (kind === "structural") this.#persistStructuralPending = true;
+    this.#armPersistTimer(this.#persistDelayMs());
+  }
+
+  #persistDelayMs(): number {
+    if (this.#persistStructuralPending || this.#lastPersistedAtMs === undefined) {
+      return INVENTORY_PERSIST_COALESCE_MS;
+    }
+    return Math.max(
+      INVENTORY_PERSIST_COALESCE_MS,
+      this.#lastPersistedAtMs + INVENTORY_PERSIST_STATE_INTERVAL_MS - performance.now()
+    );
   }
 
   #armPersistTimer(delayMs: number): void {
     if (!this.#db) return;
-    if (this.#closed || this.#persistInFlight || this.#persistTimer !== undefined) return;
+    if (this.#closed || this.#persistInFlight) return;
+    const dueAtMs = performance.now() + delayMs;
+    if (this.#persistTimer !== undefined) {
+      // Only a structural change may pull a state-only save forward.
+      if (this.#persistTimerDueAtMs <= dueAtMs) return;
+      clearTimeout(this.#persistTimer);
+    }
+    this.#persistTimerDueAtMs = dueAtMs;
     // Keep the push-to-SSE path synchronous and coalesce the large durability snapshot behind it.
     this.#persistTimer = setTimeout(() => {
       this.#persistTimer = undefined;
@@ -1789,10 +1839,12 @@ export class DeviceStore {
         }
       }
       if (this.#writer) {
-        this.#persistInFlight = this.#flushPersistAsync().finally(() => {
+        const settled = (saved: boolean): void => {
           this.#persistInFlight = undefined;
-          if (this.#persistPending) this.#armPersistTimer(INVENTORY_PERSIST_RETRY_MS);
-        });
+          if (!this.#persistPending) return;
+          this.#armPersistTimer(saved ? this.#persistDelayMs() : INVENTORY_PERSIST_RETRY_MS);
+        };
+        this.#persistInFlight = this.#flushPersistAsync().then(settled, () => settled(false));
       } else {
         try { this.#flushPersist(); }
         catch {
@@ -1804,14 +1856,17 @@ export class DeviceStore {
     this.#persistTimer.unref();
   }
 
-  async #flushPersistAsync(): Promise<void> {
-    if (!this.#writer || !this.#persistPending) return;
+  /** False means that the save failed and is still pending. */
+  async #flushPersistAsync(): Promise<boolean> {
+    if (!this.#writer || !this.#persistPending) return true;
     const start = performance.now();
     const deferredMs = this.#persistDeferredAtMs === undefined ? 0 :
       Math.max(0, Math.round(start - this.#persistDeferredAtMs));
     this.#persistDeferredAtMs = undefined;
     // Clear before awaiting, not after: newer events mark a subsequent save.
     this.#persistPending = false;
+    const structural = this.#persistStructuralPending;
+    this.#persistStructuralPending = false;
     let snapshotMs = 0, writeMs = 0, workerSerializeMs = 0, transferMs = 0;
     let outcome: InventoryPersistenceTiming["outcome"] = "failed";
     try {
@@ -1823,8 +1878,11 @@ export class DeviceStore {
       workerSerializeMs = result.serializeMs;
       transferMs = result.transferMs ?? 0;
       if (outcome === "failed") throw new Error("inventory_persist_failed");
+      this.#lastPersistedAtMs = performance.now();
     } catch {
+      outcome = "failed";
       this.#persistPending = true;
+      this.#persistStructuralPending ||= structural;
       this.#reportPersistenceError();
     } finally {
       try {
@@ -1832,6 +1890,7 @@ export class DeviceStore {
           mode: "worker", deferredMs, totalMs: Math.max(0, Math.round(performance.now() - start)) });
       } catch { /* Diagnostics cannot make a successful write fail. */ }
     }
+    return outcome !== "failed";
   }
 
   #flushPersist(): void {
@@ -1847,6 +1906,8 @@ export class DeviceStore {
       snapshotMs = Math.max(0, Math.round(performance.now() - start));
       if (inventoryJson === this.#lastPersistedInventoryJson) {
         this.#persistPending = false;
+        this.#persistStructuralPending = false;
+        this.#lastPersistedAtMs = performance.now();
         outcome = "unchanged";
         return;
       }
@@ -1864,6 +1925,8 @@ export class DeviceStore {
       } finally { writeMs = Math.max(0, Math.round(performance.now() - writeStart)); }
       this.#lastPersistedInventoryJson = inventoryJson;
       this.#persistPending = false;
+      this.#persistStructuralPending = false;
+      this.#lastPersistedAtMs = performance.now();
       outcome = "persisted";
     } finally {
       try {
@@ -3677,6 +3740,10 @@ function byId<T extends { id: string }>(left: T, right: T): number {
   return left.id.localeCompare(right.id);
 }
 
-function byState(left: BridgeDeviceState, right: BridgeDeviceState): number {
-  return stateKey(left).localeCompare(stateKey(right));
+/** Build each sort key once: a full inventory sorts ten thousand states or more. */
+function sortedStateClones(states: readonly BridgeDeviceState[]): BridgeDeviceState[] {
+  return states
+    .map((state) => ({ key: stateKey(state), state }))
+    .sort((left, right) => left.key.localeCompare(right.key))
+    .map(({ state }) => cloneState(state));
 }

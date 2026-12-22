@@ -538,7 +538,7 @@ class SmartThingsWebEntityPushTests(unittest.IsolatedAsyncioTestCase):
                               "contact_sensor", True, states={state.key: state})
         runtime = SmartThingsWebRuntime(
             object(), "loc_001",
-            BridgeInventory(1, True, "1.8.94", "7:test", {},
+            BridgeInventory(1, True, "1.8.95", "7:test", {},
                             {"room_bathroom": ("loc_001", "Hwajangsil")},
                             {device.device_id: device}),
         )

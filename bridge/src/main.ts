@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 import { readBridgeConfig } from "./config.js";
+import { createLeveledLog } from "./logging.js";
 import { createBridgeRuntime, type BridgeRuntime } from "./runtime.js";
 
 export interface ShutdownProcessLike {
@@ -16,7 +17,11 @@ export interface ShutdownLogLike {
 
 export async function main(): Promise<BridgeRuntime> {
   const config = readBridgeConfig();
-  const runtime = await createBridgeRuntime({ config, chromium });
+  const runtime = await createBridgeRuntime({
+    config,
+    chromium,
+    log: createLeveledLog(config.logLevel ?? "info")
+  });
   installShutdownHandlers(runtime);
   return runtime;
 }

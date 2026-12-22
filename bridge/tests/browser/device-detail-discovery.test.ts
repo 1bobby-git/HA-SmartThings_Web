@@ -52,6 +52,45 @@ describe("DeviceDetailDiscovery", () => {
     expect(inspectDeviceDetails).not.toHaveBeenCalled();
   });
 
+  test("an idle pass reads the inventory again only after a change or five minutes", async () => {
+    let revision = 1;
+    let nowMs = 0;
+    let current = actionableControlInventory();
+    const read = vi.fn(() => current);
+    const inspectDeviceDetails = vi.fn(async () => undefined);
+    const discovery = new DeviceDetailDiscovery({
+      inventory: read,
+      revision: () => revision,
+      inspector: { inspectDeviceDetails },
+      canInspect: () => true,
+      now: () => nowMs
+    });
+
+    for (let pass = 0; pass < 10; pass += 1) {
+      expect(await discovery.runOne()).toBe("idle");
+      nowMs += 15_000;
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // A new device is picked up on the very next pass.
+    current = inventory();
+    revision += 1;
+    expect(await discovery.runOne()).toBe("inspected");
+    expect(read).toHaveBeenCalledTimes(2);
+
+    current = actionableControlInventory();
+    expect(await discovery.runOne()).toBe("idle");
+    nowMs += 299_999;
+    expect(await discovery.runOne()).toBe("idle");
+    expect(read).toHaveBeenCalledTimes(3);
+    nowMs += 1;
+    expect(await discovery.runOne()).toBe("idle");
+    expect(read).toHaveBeenCalledTimes(4);
+    discovery.reset();
+    expect(await discovery.runOne()).toBe("idle");
+    expect(read).toHaveBeenCalledTimes(5);
+  });
+
   test("still inspects camera image devices whose detail controls are complete", async () => {
     const inspectDeviceDetails = vi.fn(async () => undefined);
     const discovery = new DeviceDetailDiscovery({

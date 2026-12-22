@@ -5089,6 +5089,16 @@ describe("SafeCommandService hub actions", () => {
     ...(hubActions ? { hubActions } : {})
   });
 
+  test("does not copy the whole inventory for a hub action", async () => {
+    const devices = hubStore();
+    const snapshot = vi.spyOn(devices, "snapshot");
+    const service = new SafeCommandService({ devices, status: connectedStatus(), executor: {}, timeoutMs: 300,
+      resync: async () => undefined, hubActions: { ping: async () => {}, reboot: async () => {} } });
+    await service.execute({ targetType: "hub", targetId: "dev_001", command: "ping", arguments: [],
+      clientRequestId: "hub_ping_00009" });
+    expect(snapshot).not.toHaveBeenCalled();
+  });
+
   test("ping is confirmed by its answer and reboot is only accepted", async () => {
     const actions = { ping: vi.fn(async () => {}), reboot: vi.fn(async () => {}) };
     const service = make(actions);

@@ -20,8 +20,13 @@ interface DeviceDetailInspector {
   }): Promise<void>;
 }
 
+/** Look again this often even when no inventory-wide change was announced. */
+const IDLE_RECHECK_MS = 5 * 60 * 1_000;
+
 interface DeviceDetailDiscoveryOptions {
   inventory: () => BridgeInventory;
+  /** Cheap change marker of the inventory; lets an idle pass skip the full clone. */
+  revision?: () => number;
   inspector: DeviceDetailInspector;
   canInspect: () => boolean;
   resolveCameraImageUrl?: (deviceId: string) => string | undefined;
@@ -47,6 +52,7 @@ export class DeviceDetailDiscovery {
   readonly #maxAttempts: number;
   #running = false;
   #lastFailure: DeviceDetailDiscoveryFailure | undefined;
+  #idleAt: { revision: number; atMs: number } | undefined;
   readonly #exhausted: Map<string, DetailDiscoveryExhaustion>;
   readonly #now: () => number;
 
@@ -64,6 +70,7 @@ export class DeviceDetailDiscovery {
 
   reset(): void {
     this.#attempts.clear();
+    this.#idleAt = undefined;
     this.#lastFailure = undefined;
   }
 
@@ -78,10 +85,15 @@ export class DeviceDetailDiscovery {
   async runOne(): Promise<DeviceDetailDiscoveryResult> {
     if (this.#running) return "busy";
     if (!this.options.canInspect()) return "blocked";
+    const revision = this.options.revision?.();
+    if (this.#stillIdle(revision)) return "idle";
     const inventory = this.options.inventory();
     const device = inventory.devices
       .filter((candidate) => this.#needsInspection(candidate))
       .sort((a, b) => inspectionPriority(a) - inspectionPriority(b))[0];
+    this.#idleAt = device || revision === undefined
+      ? undefined
+      : { revision, atMs: this.#now() };
     if (!device) return "idle";
     this.#attempts.set(device.id, (this.#attempts.get(device.id) ?? 0) + 1);
     this.#running = true;
@@ -124,6 +136,12 @@ export class DeviceDetailDiscovery {
     } finally {
       this.#running = false;
     }
+  }
+
+  #stillIdle(revision: number | undefined): boolean {
+    if (this.#idleAt === undefined || this.#idleAt.revision !== revision) return false;
+    const elapsedMs = this.#now() - this.#idleAt.atMs;
+    return elapsedMs >= 0 && elapsedMs < IDLE_RECHECK_MS;
   }
 
   #needsInspection(device: BridgeDevice): boolean {

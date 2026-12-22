@@ -171,7 +171,7 @@ class InventoryBackpressureTests(unittest.TestCase):
 
 
 class RuntimeListenerCoalescingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_burst_updates_write_one_latest_entity_state(self) -> None:
+    async def test_burst_updates_write_the_first_and_the_latest_entity_state(self) -> None:
         inventory = make_inventory(1)
         runtime = SmartThingsWebRuntime(
             object(), "loc_001", inventory, listener_coalesce_ms=25
@@ -182,7 +182,7 @@ class RuntimeListenerCoalescingTests(unittest.IsolatedAsyncioTestCase):
             "dev_000", key,
             lambda: callbacks.append(runtime.inventory.devices["dev_000"].states[key].value),
         )
-        for sequence, value in ((2, 21), (3, 22)):
+        for sequence, value in ((2, 21), (3, 22), (4, 23)):
             runtime.apply_state({
                 "sequence": sequence,
                 "deviceId": "dev_000",
@@ -195,9 +195,10 @@ class RuntimeListenerCoalescingTests(unittest.IsolatedAsyncioTestCase):
                     "updatedAt": f"2026-09-05T00:00:0{sequence - 1}Z",
                 },
             })
-        self.assertEqual(callbacks, [])
+        # The first change is not held back; the rest of the burst is one write.
+        self.assertEqual(callbacks, [21])
         await asyncio.sleep(0.06)
-        self.assertEqual(callbacks, [22])
+        self.assertEqual(callbacks, [21, 23])
 
 
 if __name__ == "__main__":

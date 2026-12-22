@@ -497,6 +497,13 @@ export class SafeCommandService {
     this.#lightHealthEpoch = healthEpoch;
     if (request.targetType !== "device") this.#lightDispatchCache.clear();
     else if (request.command !== "applyLight") this.#lightDispatchCache.invalidate(request.targetId);
+    // Hub, setting, rule and mode requests never read the inventory snapshot.
+    if (request.targetType === "hub") return await this.#executeHubAction(request);
+    if (request.targetType === "preference") return await this.#executePreference(request);
+    if (request.targetType === "rule" ||
+        (request.targetType === "location" && request.command === "setMode")) {
+      return await this.#executeLocationAutomation(request);
+    }
     const light = request.targetType === "device" && request.command === "applyLight";
     // Light plans have exact IDs/contracts; unrelated locations, rooms, scenes,
     // device states and command schemas are not part of this transaction.
@@ -504,12 +511,6 @@ export class SafeCommandService {
     const locationNames = Object.fromEntries(
       (snapshot?.locations ?? []).map((location) => [location.id, location.name])
     );
-    if (request.targetType === "hub") return await this.#executeHubAction(request);
-    if (request.targetType === "preference") return await this.#executePreference(request);
-    if (request.targetType === "rule" ||
-        (request.targetType === "location" && request.command === "setMode")) {
-      return await this.#executeLocationAutomation(request);
-    }
     if (request.targetType === "scene") return await this.#executeScene(request, snapshot!, locationNames);
     if (request.targetType === "location") return await this.#executeLocation(request, snapshot!, locationNames);
     const startedAt = Date.now();
@@ -759,7 +760,7 @@ export class SafeCommandService {
       // A missed event must not turn a real power/brightness request into a cache-only no-op.
       const readStarted = Date.now();
       const proof = await boundedLocationRead(() => this.options.resync({ deviceId: device.id }));
-      const current = this.options.devices.snapshot().devices.find((item) => item.id === device.id);
+      const current = this.options.devices.device(device.id);
       if (!current?.online) throw new SafeCommandError("device_offline");
       if (current.locationId !== device.locationId) throw new SafeCommandError("command_location_mismatch");
       const observed = proof?.observedStates?.filter((item) => item.component === effective.component &&
@@ -1668,7 +1669,7 @@ function waitForRefreshCommand(options: {
       evidence?.authoritativeSnapshot === true &&
       typeof evidence.startedAtMs === "number" &&
       (minStartedAtMs === undefined || evidence.startedAtMs >= minStartedAtMs) &&
-      options.devices.snapshot().devices.some((device) => device.id === options.deviceId)
+      options.devices.device(options.deviceId) !== undefined
   });
 }
 
