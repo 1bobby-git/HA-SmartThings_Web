@@ -1012,7 +1012,7 @@ describe("createBridgeRuntime", () => {
     await runtime.browserStartup;
 
     expect(log.info.mock.calls.slice(0, 14)).toEqual([
-      ["bridge_init:version:1.8.96:home_monitor_direct"],
+      ["bridge_init:version:1.8.97:home_monitor_direct"],
       ["bridge_init:data_paths"],
       ["bridge_init:data_paths:data_dir"],
       ["bridge_init:data_paths:profile_dir"],
@@ -3813,6 +3813,37 @@ test.each(["CONNECTED", "STALE"] as const)(
     expect(newPage).not.toHaveBeenCalled();
   }
 );
+
+test("a keeper that only answers keep-alives reconnects once a full read finds an undelivered change", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-27T00:00:00Z"));
+  const keeper = new FakePage("https://my.smartthings.com/location/raw-location-001");
+  const initial = advancedSwitchInventory("raw-passive-device-001", "raw-location-001");
+  keeper.advancedSnapshots = [initial];
+  const context = new FakeContext([keeper]);
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const { runtime, socket } = await startReadyRuntime({ context, log });
+  fixtureTimers.push(setInterval(() => { void socket.emit("framereceived", { payload: "2" }); }, 25_000));
+  const missed = () => log.warn.mock.calls.filter(([line]) => line.startsWith("realtime_events_missed:"));
+  await socket.emit("framereceived", { payload: buildDeviceEventFrame({ eventId: "live-1", deviceId: "raw-passive-device-001",
+    capability: "switch", attribute: "switch", value: "on", stateChange: true, eventTime: "2026-12-27T00:00:00Z" }) });
+  const withState = (value: string, timestamp: string) => [JSON.parse(JSON.stringify(initial)
+    .replace('"off"', `"${value}"`).replace("2026-09-01T00:00:00.000Z", timestamp))];
+  keeper.advancedSnapshots = withState("on", "2026-12-27T00:00:00.000Z");
+  keeper.goto.mockClear();
+  // Nothing changed for ten minutes: the quiet reads must not touch the page.
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(keeper.goto).not.toHaveBeenCalled();
+  expect(createHealthReport(runtime.status.getSnapshot()).ready).toBe(true);
+  // The plug turns off at 00:10:10, but no DEVICE_EVENT arrives.
+  keeper.advancedSnapshots = withState("off", "2026-12-27T00:10:10.000Z");
+  await vi.advanceTimersByTimeAsync(140_000);
+  expect(missed()).toHaveLength(1);
+  expect(keeper.goto).toHaveBeenCalledOnce();
+  expect(runtime.status.getSnapshot().reconnectCount).toBe(1);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(missed()).toHaveLength(1);
+  expect(keeper.goto).toHaveBeenCalledOnce();
+});
 
 test("runtime passive synchronization defers while a device command is pending", async () => {
   vi.useFakeTimers(); vi.setSystemTime(10_000);

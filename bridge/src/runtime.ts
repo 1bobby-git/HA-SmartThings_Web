@@ -80,6 +80,7 @@ import {
   type BridgeInventory
 } from "./state/device-store.js";
 import { StateReconciliationCoordinator } from "./state/reconciliation-coordinator.js";
+import { MissedEventRecovery } from "./state/missed-event-recovery.js";
 import { StateSyncWatchdog } from "./state/state-sync-watchdog.js";
 import { FindGeolocationPoller } from "./state/find-geolocation-poller.js";
 import { LocationAutomationPoller, type LocationAutomationPart } from "./state/location-automation-poller.js";
@@ -130,7 +131,7 @@ type ObservableContext = BrowserContextLike & {
   newCDPSession?: (page: BrowserPageLike) => Promise<CdpSessionLike>;
 };
 
-const bridgeVersion = "1.8.96";
+const bridgeVersion = "1.8.97";
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
 const DETAIL_DISCOVERY_INTERVAL_MS = 15_000;
 const PERSIST_LOG_INTERVAL_MS = 10 * 60_000;
@@ -352,6 +353,19 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
   // Lets the CDP observer ignore the reconcile's own Advanced devices response,
   // which apply() below already handles as the authoritative snapshot.
   let ownAdvancedInventoryLoads = 0;
+  // An open socket that only answers keep-alives looks healthy to the stale-socket check.
+  const missedEvents = new MissedEventRecovery({
+    reconnect: () => recoverCurrentPushSocket?.(),
+    connectedAtMs: () => {
+      const current = status.getSnapshot();
+      const startedAt = Math.max(current.lastReconnectAtMs ?? 0, current.lastBrowserStartAtMs ?? 0);
+      return startedAt > 0 ? startedAt : undefined;
+    },
+    onDiagnostic: (event) => log.warn(`realtime_events_missed:${JSON.stringify(event)}`)
+  });
+  status.subscribe((next, previous) => {
+    if (next.uniqueLogicalEventCount > previous.uniqueLogicalEventCount) missedEvents.observeEvent();
+  });
   const reconciliation = new StateReconciliationCoordinator({
     load: async () => {
       const context = currentContext;
@@ -381,7 +395,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         rooms?: unknown;
         devices?: unknown;
       };
-      devices.observeAdvancedInventorySnapshot(sanitized, {
+      const undeliveredChanges = devices.observeAdvancedInventorySnapshot(sanitized, {
         authoritativeWholeSnapshot: true
       });
       // One snapshot serves the camera store and the catalog bindings of this apply.
@@ -400,6 +414,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
         advancedInventoryLocationCount: snapshot.locations.length,
         advancedInventoryPageCount: snapshot.pageCount
       });
+      missedEvents.observeMissedChanges(undeliveredChanges);
     }
   });
   const refreshCommandSnapshot = (
@@ -993,6 +1008,7 @@ export async function createBridgeRuntime(deps: BridgeRuntimeDependencies): Prom
 
   const reconciliationInterval = setInterval(() => {
     void stateSyncWatchdog.tick();
+    missedEvents.tick();
     void findGeolocation.tick();
     void locationAutomationPoller.tick();
   }, deps.config.heartbeatIntervalMs);

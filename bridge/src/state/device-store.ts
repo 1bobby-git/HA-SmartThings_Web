@@ -173,6 +173,11 @@ type AdvancedDeviceSnapshotOptions = {
   authoritativeWholeSnapshot?: boolean;
   source?: BridgeStateSource;
 };
+// Attributes that SmartThings reports the moment they change. Others count as live only
+// after this very state has been delivered by an event.
+const LIVE_REPORTED_ATTRIBUTES = new Set([
+  "contact", "motion", "presence", "occupancy", "acceleration", "switch", "lock", "water", "smoke"
+]);
 type AdvancedInventorySnapshotBody = {
   locations?: unknown;
   rooms?: unknown;
@@ -308,6 +313,8 @@ export class DeviceStore {
   readonly #sessionAdvancedLocationIds = new Set<string>();
   #sessionConsumerDeviceSnapshotSeen = false;
   #sessionWholeAdvancedDeviceSnapshotSeen = false;
+  /** Locations that have delivered live device events; others may have no subscription at all. */
+  readonly #liveEventLocationIds = new Set<string>();
 
   constructor(options: {
     normalizeStateToken?: StateTokenNormalizer;
@@ -920,10 +927,12 @@ export class DeviceStore {
     }
   }
 
+  /** Returns the source times of changes that a live event should have delivered earlier. */
   observeAdvancedInventorySnapshot(
     body: AdvancedInventorySnapshotBody,
     options: AdvancedDeviceSnapshotOptions = {}
-  ): void {
+  ): number[] {
+    const undeliveredChanges: number[] = [];
     const authoritativeWholeSnapshot = options.authoritativeWholeSnapshot === true;
     let changed = this.#applyAdvancedLocations(body.locations);
     changed = this.#applyAdvancedRooms(body.rooms) || changed;
@@ -931,7 +940,8 @@ export class DeviceStore {
       this.#applyAdvancedDeviceSnapshot(
         body.devices,
         authoritativeWholeSnapshot,
-        options.source ?? "ADVANCED_SNAPSHOT"
+        options.source ?? "ADVANCED_SNAPSHOT",
+        undeliveredChanges
       ) || changed;
     if (authoritativeWholeSnapshot && advancedDeviceRows(body.devices)) {
       this.#sessionWholeAdvancedDeviceSnapshotSeen = true;
@@ -942,6 +952,7 @@ export class DeviceStore {
       this.#publish({ schemaVersion: 1, sequence, type: "inventory" });
       this.#schedulePersist();
     }
+    return undeliveredChanges;
   }
 
   observeAdvancedCommandCatalog(
@@ -1197,7 +1208,8 @@ export class DeviceStore {
   #applyAdvancedDeviceSnapshot(
     body: unknown,
     observeRestoredPresence = false,
-    source: BridgeStateSource = "ADVANCED_SNAPSHOT"
+    source: BridgeStateSource = "ADVANCED_SNAPSHOT",
+    undeliveredChanges?: number[]
   ): boolean {
     const rows = advancedDeviceRows(body);
     if (!rows) {
@@ -1314,7 +1326,15 @@ export class DeviceStore {
         source
       )) {
         changed = this.#mergeStateRoles(device, state) || changed;
-        changed = this.#setSnapshotState(device, state) || changed;
+        const previous = undeliveredChanges ? device.states.get(stateKey(state)) : undefined;
+        const visible = this.#setSnapshotState(device, state);
+        changed = visible || changed;
+        if (visible && previous && state.updatedAt &&
+            JSON.stringify(previous.value) !== JSON.stringify(state.value) &&
+            this.#liveEventLocationIds.has(device.locationId) &&
+            (previous.source === "LOCATION_EVENT" || LIVE_REPORTED_ATTRIBUTES.has(state.attribute))) {
+          undeliveredChanges?.push(Date.parse(state.updatedAt));
+        }
       }
       for (const control of advancedDeviceControls(
         row.components,
@@ -1388,6 +1408,7 @@ export class DeviceStore {
       this.#identifierRole
     );
     if (!state) return;
+    this.#liveEventLocationIds.add(locationId);
     const previousState = device.states.get(stateKey(state));
     const semanticStateChanged =
       previousState === undefined || !sameStatePayload(previousState, state);
